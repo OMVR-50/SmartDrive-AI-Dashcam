@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.Forthing" parent="Theme.AppCompat.NoActionBar">
+        <item name="colorPrimary">#E10600</item>
+        <item name="colorPrimaryDark">#07070A</item>
+        <item name="colorAccent">#FF3B30</item>
+        <item name="android:windowBackground">@color/forthing_bg</item>
+        <item name="android:statusBarColor">@color/forthing_bg</item>
+        <item name="android:navigationBarColor">@color/forthing_bg</item>
+    </style>
+</resources>
