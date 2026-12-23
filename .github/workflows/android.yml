@@ -2,58 +2,137 @@ name: Forthing Dash-Cam V6
 
 on:
   push:
-    branches: [ main ]
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
+      # 1. Download repository
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Check logo is uploaded
+      # 2. Verify scripts and prepare Forthing logo
+      - name: Check and prepare Forthing logo
         run: |
-          ls tools/
-          test -f tools/apply_v6.py || { echo "::error::tools/apply_v6.py is missing"; exit 1; }
-          ls tools/forthing_logo.png tools/forthing_logo.jpg tools/logo.png 2>/dev/null | head -1 | grep . || { echo "::error::Upload the shield logo as tools/forthing_logo.png"; exit 1; }
+          echo "Checking V6 files..."
 
-      - uses: actions/setup-java@v4
+          test -f tools/apply_v6.py || {
+            echo "::error::tools/apply_v6.py is missing"
+            exit 1
+          }
+
+          if [ -f "tools/forthing logo.jpeg" ]; then
+            cp "tools/forthing logo.jpeg" tools/forthing_logo.jpg
+            echo "Forthing JPEG logo prepared"
+
+          elif [ -f "tools/forthing_logo.jpeg" ]; then
+            cp "tools/forthing_logo.jpeg" tools/forthing_logo.jpg
+            echo "Forthing JPEG logo prepared"
+
+          elif [ -f "tools/forthing_logo.jpg" ]; then
+            echo "Forthing JPG logo found"
+
+          elif [ -f "tools/forthing_logo.png" ]; then
+            echo "Forthing PNG logo found"
+
+          else
+            echo "::error::Forthing logo not found"
+            exit 1
+          fi
+
+          echo "Logo verification completed"
+
+      # 3. Install Java
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
+      # 4. Install Android SDK
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
-      - uses: actions/setup-python@v5
+      # 5. Install Python
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Apply V6 (logo, red theme, animations, VLC live view, DVR explorer)
+      # 6. Install image processing dependency
+      - name: Install Pillow
         run: |
-          pip install pillow
-          python tools/apply_v6.py
+          python -m pip install pillow
 
-      - uses: gradle/actions/setup-gradle@v4
+      # 7. Apply V6 changes
+      - name: Apply Forthing V6 upgrades
+        run: |
+          python3 tools/apply_v6.py
+
+      # 8. Set up Gradle
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
 
-      - name: Build APK
+      # 9. Build APK
+      - name: Build Forthing Dash-Cam V6 APK
         run: |
-          if [ -f ./gradlew ]; then chmod +x gradlew; ./gradlew assembleDebug --stacktrace; else gradle assembleDebug --stacktrace; fi
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --stacktrace
+          else
+            gradle assembleDebug --stacktrace
+          fi
 
-      - name: Prove the APK is V6 (name, version, icon)
+      # 10. Verify APK version and branding
+      - name: Verify Forthing V6 APK
         run: |
-          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
-          AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt | tail -1)
-          $AAPT dump badging "$APK" | tee badging.txt | grep -E "package:|application-label:|application-icon-480"
-          grep -q "versionName='6.0.0'" badging.txt || { echo "::error::APK is not version 6.0.0"; exit 1; }
-          grep -q "application-label:'Forthing Dash-Cam'" badging.txt || { echo "::error::App name is not Forthing Dash-Cam"; exit 1; }
-          unzip -l "$APK" | grep -q "lib/.*/libvlc" || { echo "::error::LibVLC not packaged"; exit 1; }
+          APK=$(find app/build/outputs/apk/debug \
+            -maxdepth 1 -name "*.apk" | head -1)
+
+          if [ -z "$APK" ]; then
+            echo "::error::APK not generated"
+            exit 1
+          fi
+
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+
+          "$AAPT" dump badging "$APK" > badging.txt
+
+          cat badging.txt | grep -E \
+            "package:|application-label:"
+
+          grep -q "versionName='6.0.0'" badging.txt || {
+            echo "::error::Incorrect application version"
+            exit 1
+          }
+
+          grep -q "application-label:'Forthing Dash-Cam'" \
+            badging.txt || {
+            echo "::error::Incorrect application name"
+            exit 1
+          }
+
+          unzip -l "$APK" | grep -q "lib/.*/libvlc" || {
+            echo "::error::VLC library missing"
+            exit 1
+          }
+
           cp "$APK" Forthing-Dash-Cam-V6.0.0.apk
 
-      - uses: actions/upload-artifact@v4
+          echo "Forthing Dash-Cam V6 verification passed"
+
+      # 11. Upload APK
+      - name: Upload Forthing V6 APK
+        uses: actions/upload-artifact@v4
         with:
           name: Forthing-Dash-Cam-V6.0.0-apk
           path: Forthing-Dash-Cam-V6.0.0.apk
+          if-no-files-found: error
