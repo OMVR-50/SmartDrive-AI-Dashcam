@@ -1,4 +1,4 @@
-name: Forthing Dash-Cam V4 APK
+name: Forthing Dash-Cam V4 Dual APK
 
 on:
   push:
@@ -24,15 +24,24 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Apply V4 branding and dashboard
-        run: python3 tools/brand_v4.py
+      - name: Apply V4 red branding
+        run: |
+          if [ -f tools/patch_v4_red.py ]; then
+            python3 tools/patch_v4_red.py
+          fi
+
+      - name: Add rear and selfie modes
+        run: python3 tools/add_camera_modes.py
+
+      - name: Add simultaneous dual recording
+        run: python3 tools/add_true_dual.py
 
       - name: Build Android APK
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon assembleDebug --stacktrace
 
       - name: Upload V4 APK
         uses: actions/upload-artifact@v4
         with:
-          name: Forthing-Dash-Cam-V4-debug-apk
+          name: Forthing-Dash-Cam-V4-Dual-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
