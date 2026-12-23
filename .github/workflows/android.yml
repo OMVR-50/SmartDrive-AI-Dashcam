@@ -1,4 +1,4 @@
-name: Forthing Dash-Cam V6
+name: Forthing Dash-Cam V6.1
 
 on:
   push:
@@ -11,40 +11,36 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Download repository
+      # 1. Checkout repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Verify scripts and prepare Forthing logo
-      - name: Check and prepare Forthing logo
+      # 2. Verify project files
+      - name: Check V6.1 project files
         run: |
-          echo "Checking V6 files..."
+          echo "Checking Forthing V6.1 project..."
 
-          test -f tools/apply_v6.py || {
-            echo "::error::tools/apply_v6.py is missing"
+          test -f settings.gradle.kts || {
+            echo "::error::settings.gradle.kts missing"
             exit 1
           }
 
-          if [ -f "tools/forthing logo.jpeg" ]; then
-            cp "tools/forthing logo.jpeg" tools/forthing_logo.jpg
-            echo "Forthing JPEG logo prepared"
-
-          elif [ -f "tools/forthing_logo.jpeg" ]; then
-            cp "tools/forthing_logo.jpeg" tools/forthing_logo.jpg
-            echo "Forthing JPEG logo prepared"
-
-          elif [ -f "tools/forthing_logo.jpg" ]; then
-            echo "Forthing JPG logo found"
-
-          elif [ -f "tools/forthing_logo.png" ]; then
-            echo "Forthing PNG logo found"
-
-          else
-            echo "::error::Forthing logo not found"
+          test -f forthing-app/build.gradle.kts || {
+            echo "::error::forthing-app folder missing"
             exit 1
-          fi
+          }
 
-          echo "Logo verification completed"
+          test -f forthing-app/src/main/java/com/forthing/dashcam/MainActivity.kt || {
+            echo "::error::MainActivity.kt missing"
+            exit 1
+          }
+
+          test -f tools/make_forthing_icons.py || {
+            echo "::error::Icon generation script missing"
+            exit 1
+          }
+
+          echo "V6.1 project files verified"
 
       # 3. Install Java
       - name: Set up Java 17
@@ -65,15 +61,15 @@ jobs:
         with:
           python-version: '3.12'
 
-      # 6. Install image processing dependency
-      - name: Install Pillow
+      # 6. Install Pillow
+      - name: Install image processing tools
         run: |
-          python -m pip install pillow
+          python -m pip install --quiet pillow
 
-      # 7. Apply V6 changes
-      - name: Apply Forthing V6 upgrades
+      # 7. Generate Forthing launcher icons
+      - name: Apply Forthing logo
         run: |
-          python3 tools/apply_v6.py
+          python tools/make_forthing_icons.py
 
       # 8. Set up Gradle
       - name: Set up Gradle
@@ -81,20 +77,15 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      # 9. Build APK
-      - name: Build Forthing Dash-Cam V6 APK
+      # 9. Build Android APK
+      - name: Build Forthing Dash-Cam V6.1
         run: |
-          if [ -f ./gradlew ]; then
-            chmod +x ./gradlew
-            ./gradlew assembleDebug --stacktrace
-          else
-            gradle assembleDebug --stacktrace
-          fi
+          gradle :forthing-app:assembleDebug --stacktrace
 
-      # 10. Verify APK version and branding
-      - name: Verify Forthing V6 APK
+      # 10. Verify APK
+      - name: Verify Forthing APK
         run: |
-          APK=$(find app/build/outputs/apk/debug \
+          APK=$(find forthing-app/build/outputs/apk/debug \
             -maxdepth 1 -name "*.apk" | head -1)
 
           if [ -z "$APK" ]; then
@@ -106,33 +97,32 @@ jobs:
 
           "$AAPT" dump badging "$APK" > badging.txt
 
-          cat badging.txt | grep -E \
-            "package:|application-label:"
-
-          grep -q "versionName='6.0.0'" badging.txt || {
-            echo "::error::Incorrect application version"
-            exit 1
-          }
-
-          grep -q "application-label:'Forthing Dash-Cam'" \
-            badging.txt || {
+          echo "Checking application name..."
+          grep -q "application-label:'Forthing Dash-Cam'" badging.txt || {
             echo "::error::Incorrect application name"
             exit 1
           }
 
+          echo "Checking version..."
+          grep -q "versionName='6.1.0'" badging.txt || {
+            echo "::error::Incorrect application version"
+            exit 1
+          }
+
+          echo "Checking VLC library..."
           unzip -l "$APK" | grep -q "lib/.*/libvlc" || {
             echo "::error::VLC library missing"
             exit 1
           }
 
-          cp "$APK" Forthing-Dash-Cam-V6.0.0.apk
+          cp "$APK" Forthing-Dash-Cam-V6.1.0.apk
 
-          echo "Forthing Dash-Cam V6 verification passed"
+          echo "Forthing Dash-Cam V6.1 verified"
 
       # 11. Upload APK
-      - name: Upload Forthing V6 APK
+      - name: Upload Forthing V6.1 APK
         uses: actions/upload-artifact@v4
         with:
-          name: Forthing-Dash-Cam-V6.0.0-apk
-          path: Forthing-Dash-Cam-V6.0.0.apk
+          name: Forthing-Dash-Cam-V6.1.0-apk
+          path: Forthing-Dash-Cam-V6.1.0.apk
           if-no-files-found: error
