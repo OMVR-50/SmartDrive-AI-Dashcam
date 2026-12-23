@@ -1,4 +1,4 @@
-name: Forthing Dash-Cam V5 APK
+name: Forthing Dash-Cam V5.1
 
 on:
   push:
@@ -30,16 +30,16 @@ jobs:
       - name: Add rear and selfie cameras
         run: python3 tools/add_camera_modes.py
 
-      - name: Add experimental dual recording
+      - name: Add dual-camera recording
         run: python3 tools/add_true_dual.py
 
       - name: Verify V5 source
         run: python3 tools/verify_v5.py
 
-      - name: Build Android APK
+      - name: Build APK
         run: gradle --no-daemon assembleDebug --stacktrace
 
-      - name: Upload V5 APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Forthing-Dash-Cam-V5-debug-apk
