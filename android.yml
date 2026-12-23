@@ -1,0 +1,31 @@
+name: Forthing Dash-Cam V4 Dual APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Apply V4 red branding (if present)
+        run: |
+          if [ -f tools/patch_v4_red.py ]; then python3 tools/patch_v4_red.py; fi
+      - name: Add rear and selfie modes
+        run: python3 tools/add_camera_modes.py
+      - name: Add experimental simultaneous dual recording
+        run: python3 tools/add_true_dual.py
+      - name: Build APK
+        run: gradle --no-daemon assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Forthing-Dash-Cam-V4-Dual-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
