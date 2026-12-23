@@ -1,17 +1,16 @@
-"""Builds the launcher icons and splash logo from the Forthing logo uploaded in tools/."""
+"""Builds the launcher icons and the in-app logo from YOUR Forthing logo uploaded in tools/."""
 import glob, os, sys
 from PIL import Image, ImageDraw
 
 RES = "forthing-app/src/main/res"
 cands = [p for p in glob.glob("tools/*") if p.lower().endswith((".png", ".jpg", ".jpeg", ".webp")) and "logo" in p.lower()]
 if not cands:
-    print("No logo found in tools/ - keeping the built-in shield icon")
+    print("::warning::No logo found in tools/ (expected e.g. 'tools/forthing logo.jpeg') - built-in shield kept")
     sys.exit(0)
 src = sorted(cands, key=lambda p: ("forthing" not in p.lower(), p))[0]
 print("Using logo:", src)
 
 img = Image.open(src).convert("RGB")
-# remove the plain background connected to the corners (white / light grey)
 w, h = img.size
 for corner in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]:
     r, g, b = img.getpixel(corner)
@@ -24,8 +23,7 @@ for y in range(h):
         r, g, b, a = px[x, y]
         if r == 255 and g == 0 and b == 255:
             px[x, y] = (0, 0, 0, 0)
-bbox = rgba.getbbox() or (0, 0, w, h)
-logo = rgba.crop(bbox)
+logo = rgba.crop(rgba.getbbox() or (0, 0, w, h))
 
 def fit(im, size):
     im = im.copy()
@@ -52,4 +50,4 @@ for folder, size in {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdp
         l = fit(logo, int(S * (0.68 if round_ else 0.76)))
         base.paste(l, ((S - l.width) // 2, (S - l.height) // 2), l)
         base.resize((size, size), Image.LANCZOS).save(f"{d}/{name}.png")
-print("Icons created from", src)
+print("Forthing logo restored for launcher icon, header, splash and settings")

@@ -11,8 +11,8 @@ android {
         applicationId = "com.forthing.dashcam"
         minSdk = 26
         targetSdk = 35
-        versionCode = 61
-        versionName = "6.1.0"
+        versionCode = 71
+        versionName = "7.1.0"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
@@ -53,4 +53,5 @@ dependencies {
     implementation("androidx.camera:camera-video:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
     implementation("org.videolan.android:libvlc-all:3.5.1")
+    implementation("org.osmdroid:osmdroid-android:6.1.18")
 }

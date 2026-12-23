@@ -24,6 +24,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
@@ -51,6 +52,13 @@ object Anim {
             .setInterpolator(DecelerateInterpolator()).start()
     }
 
+    fun slideDown(v: View) {
+        v.alpha = 0f
+        v.translationY = -v.context.dpf(24f)
+        v.animate().alpha(1f).translationY(0f).setStartDelay(0).setDuration(380)
+            .setInterpolator(OvershootInterpolator(1.6f)).start()
+    }
+
     fun stagger(group: ViewGroup) {
         for (i in 0 until group.childCount) {
             val ch = group.getChildAt(i)
@@ -70,6 +78,21 @@ object Anim {
         a.duration = 650
         a.repeatCount = ValueAnimator.INFINITE
         a.repeatMode = ValueAnimator.REVERSE
+        a.start()
+        return a
+    }
+
+    /** Expanding ring that fades out – used behind the mic and the live badge. */
+    fun ripple(v: View): ObjectAnimator {
+        val a = ObjectAnimator.ofPropertyValuesHolder(
+            v,
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 0.9f, 1.55f),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.9f, 1.55f),
+            PropertyValuesHolder.ofFloat(View.ALPHA, 0.8f, 0f)
+        )
+        a.duration = 1700
+        a.repeatCount = ValueAnimator.INFINITE
+        a.repeatMode = ValueAnimator.RESTART
         a.start()
         return a
     }
@@ -110,17 +133,26 @@ object Anim {
     fun flash(root: FrameLayout, color: Int) {
         val ov = View(root.context)
         ov.setBackgroundColor(color)
-        ov.alpha = 0.55f
+        ov.alpha = 0.5f
         root.addView(ov, FrameLayout.LayoutParams(MATCH, MATCH))
         ov.animate().alpha(0f).setDuration(900).withEndAction { root.removeView(ov) }.start()
     }
 
-    /** Startup animation: logo flips in, red ring shock-wave, title, loading bar. */
+    /** Startup: Forthing shield flips in, red shock-wave, headlight sweep, title and loading bar. */
     fun splash(root: FrameLayout, onDone: () -> Unit) {
         val c = root.context
         val ov = FrameLayout(c)
         ov.setBackgroundColor(Palette.BG)
         ov.isClickable = true
+
+        val beam = View(c)
+        beam.background = GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(Color.TRANSPARENT, Color.argb(90, 225, 6, 0), Color.TRANSPARENT)
+        )
+        beam.rotation = 20f
+        beam.translationX = -c.dpf(420f)
+        ov.addView(beam, FrameLayout.LayoutParams(c.dp(160), MATCH, Gravity.CENTER))
 
         val ring = View(c)
         val ringBg = GradientDrawable()
@@ -165,6 +197,8 @@ object Anim {
 
         root.addView(ov, FrameLayout.LayoutParams(MATCH, MATCH))
 
+        beam.animate().translationX(c.dpf(420f)).setDuration(1300).setStartDelay(150)
+            .setInterpolator(AccelerateDecelerateInterpolator()).start()
         logo.animate().alpha(1f).scaleX(1f).scaleY(1f).rotationY(0f).setDuration(950)
             .setInterpolator(OvershootInterpolator(1.3f)).start()
         ring.animate().alpha(1f).scaleX(1.7f).scaleY(1.7f).setStartDelay(350).setDuration(900)
@@ -184,11 +218,13 @@ object Anim {
     }
 }
 
-/** Animated car speedometer (km/h) with startup needle sweep. */
+/** Animated car speedometer (km/h) with startup needle sweep and over-speed warning glow. */
 class SpeedometerView(c: Context) : View(c) {
     private var shown = 0f
     private var animator: ValueAnimator? = null
     private val maxSpeed = 220f
+    private var warn = false
+    private var limit: Int? = null
     private val arcBg = Paint(Paint.ANTI_ALIAS_FLAG)
     private val arcFg = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tick = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -197,6 +233,7 @@ class SpeedometerView(c: Context) : View(c) {
     private val big = Paint(Paint.ANTI_ALIAS_FLAG)
     private val small = Paint(Paint.ANTI_ALIAS_FLAG)
     private val label = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val limitPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val oval = RectF()
 
     init {
@@ -206,13 +243,9 @@ class SpeedometerView(c: Context) : View(c) {
         arcBg.color = Color.parseColor("#26262C")
         arcFg.style = Paint.Style.STROKE
         arcFg.strokeCap = Paint.Cap.ROUND
-        arcFg.color = Palette.RED
-        arcFg.setShadowLayer(c.dpf(10f), 0f, 0f, Palette.RED)
         tick.strokeWidth = c.dpf(2f)
-        needle.color = Palette.RED_LIGHT
         needle.strokeWidth = c.dpf(4f)
         needle.strokeCap = Paint.Cap.ROUND
-        needle.setShadowLayer(c.dpf(8f), 0f, 0f, Palette.RED)
         hub.color = Palette.TEXT
         big.color = Palette.TEXT
         big.textAlign = Paint.Align.CENTER
@@ -221,6 +254,16 @@ class SpeedometerView(c: Context) : View(c) {
         small.textAlign = Paint.Align.CENTER
         label.color = Palette.MUTED
         label.textAlign = Paint.Align.CENTER
+        limitPaint.textAlign = Paint.Align.CENTER
+        limitPaint.typeface = Typeface.DEFAULT_BOLD
+    }
+
+    fun setWarning(over: Boolean, speedLimit: Int?) {
+        if (warn != over || limit != speedLimit) {
+            warn = over
+            limit = speedLimit
+            invalidate()
+        }
     }
 
     fun setSpeed(v: Float, animate: Boolean = true) {
@@ -267,6 +310,11 @@ class SpeedometerView(c: Context) : View(c) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
+        val main = if (warn) Palette.AMBER else Palette.RED
+        arcFg.color = main
+        arcFg.setShadowLayer(context.dpf(if (warn) 16f else 10f), 0f, 0f, main)
+        needle.color = if (warn) Palette.AMBER else Palette.RED_LIGHT
+        needle.setShadowLayer(context.dpf(8f), 0f, 0f, main)
         val cx = w / 2f
         val cy = h * 0.54f
         val r = min(w * 0.40f, h * 0.44f)
@@ -286,7 +334,7 @@ class SpeedometerView(c: Context) : View(c) {
             val major = i % 2 == 0
             val r1 = r - stroke * 1.2f
             val r2 = r1 - if (major) stroke * 0.9f else stroke * 0.45f
-            tick.color = if (i / 22f <= frac) Palette.RED_LIGHT else Palette.MUTED
+            tick.color = if (i / 22f <= frac) main else Palette.MUTED
             canvas.drawLine(
                 cx + r1 * cos(a).toFloat(), cy + r1 * sin(a).toFloat(),
                 cx + r2 * cos(a).toFloat(), cy + r2 * sin(a).toFloat(), tick
@@ -299,27 +347,56 @@ class SpeedometerView(c: Context) : View(c) {
                 )
             }
         }
+        val lim = limit
+        if (lim != null) {
+            // speed-limit mark on the dial
+            val la = Math.toRadians((start + sweep * (lim / maxSpeed).coerceIn(0f, 1f)).toDouble())
+            tick.color = Palette.AMBER
+            canvas.drawLine(
+                cx + (r + stroke) * cos(la).toFloat(), cy + (r + stroke) * sin(la).toFloat(),
+                cx + (r - stroke) * cos(la).toFloat(), cy + (r - stroke) * sin(la).toFloat(), tick
+            )
+            limitPaint.textSize = r * 0.13f
+            limitPaint.color = Palette.AMBER
+            canvas.drawText("LIMIT $lim", cx, cy - r * 0.28f, limitPaint)
+        }
         val na = Math.toRadians((start + sweep * frac).toDouble())
         val nl = r - stroke * 1.7f
         canvas.drawLine(cx, cy, cx + nl * cos(na).toFloat(), cy + nl * sin(na).toFloat(), needle)
         canvas.drawCircle(cx, cy, stroke * 0.6f, hub)
         big.textSize = r * 0.42f
+        big.color = if (warn) Palette.AMBER else Palette.TEXT
         small.textSize = r * 0.12f
         canvas.drawText("${shown.toInt()}", cx, cy + r * 0.62f, big)
         canvas.drawText("km/h", cx, cy + r * 0.62f + small.textSize * 1.5f, small)
     }
 }
 
-/** Endless animated road with moving lane lines and the rear of a car with glowing tail-lights. */
+/**
+ * Forthing road scene: lane lines move with real GPS speed, the car's brake lights glow when slowing,
+ * and radars / speed bumps appear on the road and come closer as you approach them.
+ */
 class RoadView(c: Context) : View(c) {
     private var offset = 0f
     private var glow = 0f
+    private var lastNs = 0L
+    private var speedKmh = 0f
+    private var brake = 0f
+    private var sway = 0f
+    private var hazardType: String? = null
+    private var hazardDist = 0f
+    private var hazardRange = 700f
+    private var hazardShown = 0f
+    private var hazardPulse = 0f
     private val road = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dash = Paint(Paint.ANTI_ALIAS_FLAG)
     private val body = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glass = Paint(Paint.ANTI_ALIAS_FLAG)
     private val light = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val sign = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val signStroke = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val txt = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val rect = RectF()
     private val anim = ValueAnimator.ofFloat(0f, 1f)
@@ -333,18 +410,51 @@ class RoadView(c: Context) : View(c) {
         body.color = Color.parseColor("#2A2A31")
         glass.color = Color.parseColor("#0E0E12")
         light.color = Palette.RED_LIGHT
-        anim.duration = 800
+        signStroke.style = Paint.Style.STROKE
+        signStroke.strokeWidth = c.dpf(2f)
+        signStroke.color = Color.WHITE
+        txt.color = Color.WHITE
+        txt.textAlign = Paint.Align.CENTER
+        txt.typeface = Typeface.DEFAULT_BOLD
+        anim.duration = 1000
         anim.repeatCount = ValueAnimator.INFINITE
         anim.interpolator = LinearInterpolator()
-        anim.addUpdateListener { an ->
-            offset = an.animatedValue as Float
-            glow = (sin(offset * Math.PI * 2).toFloat() + 1f) / 2f
-            invalidate()
+        anim.addUpdateListener { tickFrame() }
+    }
+
+    fun setSpeed(kmh: Float) {
+        if (kmh < speedKmh - 2.5f) brake = 1f
+        speedKmh = kmh.coerceAtLeast(0f)
+    }
+
+    /** type: "camera", "mobile", "bump" or null to clear. */
+    fun setHazard(type: String?, distance: Float, range: Float) {
+        if (type == null) {
+            hazardType = null
+            return
         }
+        if (hazardType == null) hazardShown = 0f
+        hazardType = type
+        hazardDist = distance
+        hazardRange = max(range, 100f)
+    }
+
+    private fun tickFrame() {
+        val now = System.nanoTime()
+        val dt = if (lastNs == 0L) 0f else ((now - lastNs) / 1_000_000_000f).coerceAtMost(0.1f)
+        lastNs = now
+        offset = (offset + dt * (0.18f + speedKmh / 55f)) % 1f
+        glow = (glow + dt * 1.2f) % 1f
+        brake = max(0f, brake - dt * 0.7f)
+        sway += dt * 0.6f
+        hazardPulse = (hazardPulse + dt * 1.8f) % 1f
+        if (hazardType != null) hazardShown = min(1f, hazardShown + dt * 2.5f) else hazardShown = 0f
+        invalidate()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        lastNs = 0L
         anim.start()
     }
 
@@ -355,8 +465,10 @@ class RoadView(c: Context) : View(c) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        road.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), Color.parseColor("#0B0B0E"), Color.parseColor("#232329"), Shader.TileMode.CLAMP)
+        road.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), Color.parseColor("#0B0B0E"), Color.parseColor("#26262C"), Shader.TileMode.CLAMP)
     }
+
+    private fun halfWidthAt(y: Float, h: Float, topW: Float, botW: Float): Float = (topW + (botW - topW) * (y / h)) / 2f
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -382,10 +494,61 @@ class RoadView(c: Context) : View(c) {
             val half = (topW + (botW - topW) * t0) * 0.012f + 1.5f
             canvas.drawRect(w / 2 - half, y0, w / 2 + half, y1, dash)
         }
-        // car (rear view)
-        val cw = min(w * 0.30f, h * 1.1f)
+
+        // hazard on the road – moves from the horizon towards the car as the distance shrinks
+        val type = hazardType
+        if (type != null) {
+            val t = (1f - hazardDist / hazardRange).coerceIn(0f, 1f)
+            val y = h * (0.06f + 0.50f * t * t)
+            val scale = 0.45f + 0.9f * t
+            val pulse = 0.5f + 0.5f * sin(hazardPulse * Math.PI * 2).toFloat()
+            val alpha = (255 * hazardShown).toInt()
+            if (type == "bump") {
+                val hw = halfWidthAt(y, h, topW, botW)
+                sign.color = Palette.AMBER
+                sign.alpha = alpha
+                sign.setShadowLayer(context.dpf(6f + 6f * pulse), 0f, 0f, Palette.AMBER)
+                val th = context.dpf(5f) * scale
+                rect.set(w / 2 - hw * 0.92f, y - th, w / 2 + hw * 0.92f, y + th)
+                canvas.drawRoundRect(rect, th, th, sign)
+                sign.color = Color.BLACK
+                sign.alpha = alpha
+                sign.clearShadowLayer()
+                var x = w / 2 - hw * 0.85f
+                while (x < w / 2 + hw * 0.85f) {
+                    canvas.drawRect(x, y - th * 0.6f, x + th * 1.2f, y + th * 0.6f, sign)
+                    x += th * 3f
+                }
+            } else {
+                val hw = halfWidthAt(y, h, topW, botW)
+                val px = w / 2 + hw + context.dpf(10f) * scale
+                val pole = context.dpf(26f) * scale
+                signStroke.alpha = alpha
+                canvas.drawLine(px, y, px, y - pole, signStroke)
+                val bw = context.dpf(20f) * scale
+                val bh = context.dpf(13f) * scale
+                val col = if (type == "mobile") Palette.AMBER else Palette.RED
+                sign.color = col
+                sign.alpha = alpha
+                sign.setShadowLayer(context.dpf(6f + 10f * pulse), 0f, 0f, col)
+                rect.set(px - bw / 2, y - pole - bh, px + bw / 2, y - pole)
+                canvas.drawRoundRect(rect, bh * 0.25f, bh * 0.25f, sign)
+                sign.clearShadowLayer()
+                sign.color = Color.WHITE
+                sign.alpha = (alpha * (0.5f + 0.5f * pulse)).toInt()
+                canvas.drawCircle(px, y - pole - bh / 2, bh * 0.28f, sign)
+            }
+            txt.textSize = context.dpf(10f) + context.dpf(4f) * t
+            txt.alpha = alpha
+            val label = if (hazardDist >= 1000f) String.format(java.util.Locale.US, "%.1f km", hazardDist / 1000f) else "${hazardDist.toInt()} m"
+            canvas.drawText(label, w / 2, y - context.dpf(10f) * scale - context.dpf(4f), txt)
+        }
+
+        // Forthing (rear view) with lane sway and brake lights
+        val cw = min(w * 0.30f, h * 0.9f)
         val ch = cw * 0.42f
-        val left = w / 2 - cw / 2
+        val swayX = sin(sway.toDouble()).toFloat() * context.dpf(4f) * min(1f, speedKmh / 40f)
+        val left = w / 2 - cw / 2 + swayX
         val top = h - ch - h * 0.06f
         rect.set(left + cw * 0.15f, top - ch * 0.45f, left + cw * 0.85f, top + ch * 0.2f)
         canvas.drawRoundRect(rect, ch * 0.25f, ch * 0.25f, body)
@@ -393,8 +556,10 @@ class RoadView(c: Context) : View(c) {
         canvas.drawRoundRect(rect, ch * 0.15f, ch * 0.15f, glass)
         rect.set(left, top, left + cw, top + ch)
         canvas.drawRoundRect(rect, ch * 0.3f, ch * 0.3f, body)
-        light.alpha = (140 + 115 * glow).toInt()
-        light.setShadowLayer(context.dpf(6f + 8f * glow), 0f, 0f, Palette.RED)
+        val idle = (sin(glow * Math.PI * 2).toFloat() + 1f) / 2f
+        val bright = max(idle * 0.35f, brake)
+        light.alpha = (140 + 115 * bright).toInt()
+        light.setShadowLayer(context.dpf(5f + 14f * bright), 0f, 0f, Palette.RED)
         rect.set(left + cw * 0.04f, top + ch * 0.25f, left + cw * 0.30f, top + ch * 0.45f)
         canvas.drawRoundRect(rect, 6f, 6f, light)
         rect.set(left + cw * 0.70f, top + ch * 0.25f, left + cw * 0.96f, top + ch * 0.45f)

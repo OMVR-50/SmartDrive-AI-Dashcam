@@ -7,8 +7,12 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.GradientDrawable
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -16,6 +20,7 @@ import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -38,6 +43,15 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.TilesOverlay
+import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
+import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
 import java.text.SimpleDateFormat
@@ -48,9 +62,19 @@ import kotlin.math.sqrt
 
 class MainActivity : AppCompatActivity(), SensorEventListener {
 
+    companion object {
+        const val TAB_DRIVE = 0
+        const val TAB_CAMERA = 1
+        const val TAB_DVR = 2
+        const val TAB_PARK = 3
+        const val TAB_CLIPS = 4
+        const val TAB_SETTINGS = 5
+    }
+
     private lateinit var root: FrameLayout
     private lateinit var content: FrameLayout
     private val navItems = mutableListOf<LinearLayout>()
+    private val navIcons = mutableListOf<LineIcon>()
     private var tab = -1
     private val handler = Handler(Looper.getMainLooper())
     private val dateFmt = SimpleDateFormat("dd MMM yyyy  HH:mm", Locale.US)
@@ -71,13 +95,28 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     // dashboard
     private var speedo: SpeedometerView? = null
+    private var dashRoad: RoadView? = null
+    private var hazardBanner: TextView? = null
     private var dashRec: TextView? = null
     private var dashGps: TextView? = null
     private var dashDvr: TextView? = null
-    private var dashStorage: TextView? = null
+    private var dashRadar: TextView? = null
     private var dashRecBtn: TextView? = null
+    private var radarStatusText: TextView? = null
     private var speedKmh = 0f
     private var gpsText = "Searching…"
+    private var lastLoc: Location? = null
+
+    // radar
+    private lateinit var radar: RadarEngine
+    private var lastAlert: RadarAlert? = null
+
+    // parking
+    private var parkView: View? = null
+    private var parkMap: MapView? = null
+    private var parkMarker: Marker? = null
+    private var parkInfo: TextView? = null
+    private var myOverlay: MyLocationNewOverlay? = null
 
     // factory DVR
     private var dvrView: View? = null
@@ -123,10 +162,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private val locListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
-            speedKmh = if (location.hasSpeed()) location.speed * 3.6f else 0f
-            gpsText = "Fixed · ±${location.accuracy.toInt()} m"
-            speedo?.setSpeed(speedKmh)
-            dashGps?.text = gpsText
+            onGps(location)
         }
 
         override fun onProviderEnabled(provider: String) {}
@@ -143,6 +179,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val osm = Configuration.getInstance()
+        osm.load(this, getSharedPreferences("osmdroid", MODE_PRIVATE))
+        osm.userAgentValue = packageName
+        osm.osmdroidBasePath = File(cacheDir, "osm")
+        osm.osmdroidTileCache = File(cacheDir, "osm/tiles")
+
         root = FrameLayout(this)
         root.setBackgroundColor(Palette.BG)
         val shell = Ui.column(this)
@@ -167,8 +209,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         pipPreview.visibility = View.GONE
         cam = PhoneCam(this, mainPreview, pipPreview) { s -> runOnUiThread { onCamState(s) } }
 
+        radar = RadarEngine(this, { a -> applyAlert(a) }, { s -> radarStatusText?.text = s })
+
         sensorManager = getSystemService(SensorManager::class.java)
-        showTab(0)
+        showTab(TAB_DRIVE)
         if (savedInstanceState == null) Anim.splash(root) { askPermissions() } else askPermissions()
         handler.post(tick)
     }
@@ -178,10 +222,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         sensorManager?.let { sm ->
             sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
         }
+        parkMap?.onResume()
     }
 
     override fun onPause() {
         sensorManager?.unregisterListener(this)
+        parkMap?.onPause()
         super.onPause()
     }
 
@@ -198,7 +244,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         liveGen++
         player?.release()
         cam.release()
+        radar.shutdown()
         Dvr.unbind(this)
+        myOverlay?.disableMyLocation()
+        parkMap?.onDetach()
         try { getSystemService(LocationManager::class.java).removeUpdates(locListener) } catch (e: Exception) { }
         super.onDestroy()
     }
@@ -209,15 +258,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             toggleFullScreen()
             return
         }
-        if (tab != 0) {
-            showTab(0)
+        if (tab != TAB_DRIVE) {
+            showTab(TAB_DRIVE)
             return
         }
         @Suppress("DEPRECATION")
         super.onBackPressed()
     }
 
-    // ------------------------------------------------------------------ permissions / sensors
+    // ------------------------------------------------------------------ permissions / sensors / GPS
 
     private fun hasPerm(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
@@ -252,9 +301,22 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             val lm = getSystemService(LocationManager::class.java)
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, locListener, Looper.getMainLooper())
             locationOn = true
+            lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { onGps(it) }
+            myOverlay?.enableMyLocation()
         } catch (e: Exception) {
             gpsText = "GPS unavailable"
         }
+    }
+
+    private fun onGps(location: Location) {
+        lastLoc = location
+        speedKmh = if (location.hasSpeed()) location.speed * 3.6f else 0f
+        gpsText = "Fixed · ±${location.accuracy.toInt()} m"
+        speedo?.setSpeed(speedKmh)
+        dashRoad?.setSpeed(speedKmh)
+        dashGps?.text = gpsText
+        radar.check(location)
+        updateParkInfo()
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -275,6 +337,73 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
+    // ------------------------------------------------------------------ radar on the dashboard
+
+    private fun hazardName(type: String) = when (type) {
+        HazardType.BUMP -> "SPEED BUMP"
+        HazardType.MOBILE -> "MOBILE RADAR"
+        else -> "SPEED CAMERA"
+    }
+
+    private fun applyAlert(a: RadarAlert?) {
+        val prev = lastAlert
+        lastAlert = a
+        val range = RadarPrefs.distance(this).toFloat()
+        dashRoad?.setHazard(a?.hazard?.type, a?.distance ?: 0f, range)
+        speedo?.setWarning(a?.over == true, if (a?.hazard?.type == HazardType.BUMP) null else a?.hazard?.limit)
+        val banner = hazardBanner
+        if (a == null) {
+            banner?.visibility = View.GONE
+            dashRadar?.text = "Clear · ${radar.liveCount} live"
+            return
+        }
+        val dist = if (a.distance >= 1000f) String.format(Locale.US, "%.1f km", a.distance / 1000f) else "${a.distance.toInt()} m"
+        val lim = a.hazard.limit
+        val text = "⚠ ${hazardName(a.hazard.type)} · $dist" + (if (lim != null && a.hazard.type != HazardType.BUMP) " · $lim km/h" else "") +
+            (if (a.over) " · SLOW DOWN" else "")
+        if (banner != null) {
+            banner.text = text
+            val col = if (a.over) Palette.AMBER else if (a.hazard.type == HazardType.BUMP) Palette.AMBER else Palette.RED
+            banner.background = Ui.bg(this, col, 14)
+            banner.setTextColor(if (col == Palette.AMBER) Color.BLACK else Color.WHITE)
+            if (banner.visibility != View.VISIBLE || prev?.hazard?.id != a.hazard.id) {
+                banner.visibility = View.VISIBLE
+                Anim.slideDown(banner)
+            }
+        }
+        dashRadar?.text = "${hazardName(a.hazard.type).lowercase(Locale.US).replaceFirstChar { it.uppercase() }} $dist"
+    }
+
+    private fun reportHazard(type: String) {
+        val l = lastLoc
+        if (l == null) {
+            toast("Waiting for GPS…")
+            return
+        }
+        Anim.flash(root, if (type == HazardType.BUMP) Palette.AMBER else Palette.RED)
+        toast("Reporting ${hazardName(type).lowercase(Locale.US)}…")
+        radar.report(type, l) { msg ->
+            toast(msg)
+            radar.check(l)
+        }
+    }
+
+    private fun launchRadarbot() {
+        for (pkg in listOf("com.vialsoft.radarbot_free", "com.vialsoft.radarbot")) {
+            val i = packageManager.getLaunchIntentForPackage(pkg)
+            if (i != null) {
+                startActivity(i)
+                toast("Radarbot opened – Forthing keeps warning you too")
+                return
+            }
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.vialsoft.radarbot_free")))
+        } catch (e: Exception) {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.vialsoft.radarbot_free")))
+        }
+    }
+
     // ------------------------------------------------------------------ shell
 
     private fun buildHeader(): View {
@@ -291,59 +420,80 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         titles.addView(t)
         titles.addView(Ui.text(this, "v${BuildConfig.VERSION_NAME} · by Omar Montaser Omara", 11f, Palette.MUTED))
         h.addView(titles, LinearLayout.LayoutParams(0, WRAP, 1f))
-        val mic = Ui.text(this, "🎤", 19f, Color.WHITE)
-        mic.gravity = Gravity.CENTER
+
+        val micBox = FrameLayout(this)
+        val ring = View(this)
+        val ringBg = GradientDrawable()
+        ringBg.shape = GradientDrawable.OVAL
+        ringBg.setStroke(dp(2), Palette.RED_LIGHT)
+        ring.background = ringBg
+        micBox.addView(ring, FrameLayout.LayoutParams(dp(46), dp(46), Gravity.CENTER))
+        Anim.ripple(ring)
+        val mic = FrameLayout(this)
         mic.background = Ui.bg(this, Palette.RED, 23)
+        val micIcon = LineIcon(this, LineIcon.MIC)
+        micIcon.tint = Color.WHITE
+        mic.addView(micIcon, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
         mic.setOnClickListener { v ->
             Anim.press(v)
+            micIcon.flash()
             startVoice()
         }
-        h.addView(mic, LinearLayout.LayoutParams(dp(46), dp(46)))
-        Anim.pulse(mic)
+        micBox.addView(mic, FrameLayout.LayoutParams(dp(46), dp(46), Gravity.CENTER))
+        h.addView(micBox, LinearLayout.LayoutParams(dp(56), dp(56)))
         return h
     }
 
-    private val tabs = listOf("🚗" to "Drive", "📷" to "Camera", "📡" to "DVR", "🎞" to "Clips", "⚙" to "Settings")
+    private val tabs = listOf(
+        LineIcon.DRIVE to "Drive", LineIcon.CAMERA to "Camera", LineIcon.DVR to "DVR",
+        LineIcon.PIN to "My Car", LineIcon.FILM to "Clips", LineIcon.GEAR to "Settings"
+    )
 
     private fun buildNav(): View {
         val bar = Ui.row(this)
-        bar.setPadding(dp(6), dp(6), dp(6), dp(8))
+        bar.setPadding(dp(4), dp(6), dp(4), dp(8))
         bar.background = Ui.bg(this, Palette.SURFACE, 0, Palette.STROKE)
         tabs.forEachIndexed { i, pair ->
             val item = Ui.column(this)
             item.gravity = Gravity.CENTER
-            item.setPadding(0, dp(6), 0, dp(6))
+            item.setPadding(0, dp(7), 0, dp(6))
             item.setOnClickListener { showTab(i) }
-            val icon = Ui.text(this, pair.first, 19f, Palette.TEXT)
-            icon.gravity = Gravity.CENTER
+            val icon = LineIcon(this, pair.first)
+            icon.tint = Palette.MUTED
+            item.addView(icon, LinearLayout.LayoutParams(dp(24), dp(24)))
             val label = Ui.text(this, pair.second, 10f, Palette.MUTED)
             label.gravity = Gravity.CENTER
-            item.addView(icon)
-            item.addView(label)
+            item.addView(label, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(3) })
             bar.addView(item, LinearLayout.LayoutParams(0, WRAP, 1f).apply {
-                marginStart = dp(3)
-                marginEnd = dp(3)
+                marginStart = dp(2)
+                marginEnd = dp(2)
             })
             navItems.add(item)
+            navIcons.add(icon)
         }
         return bar
     }
 
     private fun showTab(i: Int) {
         if (i == tab) return
-        if (tab == 2 && i != 2) stopLive()
+        if (tab == TAB_DVR && i != TAB_DVR) {
+            stopLive()
+            Dvr.unbind(this)
+        }
         tab = i
         navItems.forEachIndexed { idx, item ->
             val sel = idx == i
             item.background = if (sel) Ui.bg(this, Palette.RED, 14) else null
             (item.getChildAt(1) as TextView).setTextColor(if (sel) Color.WHITE else Palette.MUTED)
-            if (sel) Anim.pop(item)
+            navIcons[idx].tint = if (sel) Color.WHITE else Palette.MUTED
+            navIcons[idx].setActive(sel)
         }
         val v = when (i) {
-            0 -> buildDashboard()
-            1 -> cameraView()
-            2 -> dvrViewGet()
-            3 -> buildClips()
+            TAB_DRIVE -> buildDashboard()
+            TAB_CAMERA -> cameraView()
+            TAB_DVR -> dvrViewGet()
+            TAB_PARK -> parkingView()
+            TAB_CLIPS -> buildClips()
             else -> buildSettings()
         }
         content.removeAllViews()
@@ -366,6 +516,24 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         parent.addView(t, Ui.lp(this, 0, 6))
     }
 
+    private fun iconButton(kind: Int, label: String, fill: Int, fg: Int, onClick: () -> Unit): LinearLayout {
+        val b = Ui.row(this)
+        b.gravity = Gravity.CENTER
+        b.background = Ui.bg(this, fill, 14, if (fill == Palette.RED) 0 else Palette.STROKE)
+        b.setPadding(dp(8), dp(11), dp(8), dp(11))
+        val ic = LineIcon(this, kind)
+        ic.tint = fg
+        b.addView(ic, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(7) })
+        b.addView(Ui.text(this, label, 13f, fg, true))
+        b.isClickable = true
+        b.setOnClickListener { v ->
+            Anim.press(v)
+            ic.flash()
+            onClick()
+        }
+        return b
+    }
+
     // ------------------------------------------------------------------ dashboard (opening screen)
 
     private fun buildDashboard(): View {
@@ -376,14 +544,22 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val hero = FrameLayout(this)
         hero.background = Ui.bg(this, Palette.SURFACE, 26, Palette.STROKE)
         hero.clipToOutline = true
-        hero.addView(RoadView(this), FrameLayout.LayoutParams(MATCH, dp(96), Gravity.BOTTOM))
+        val road = RoadView(this)
+        dashRoad = road
+        road.setSpeed(speedKmh)
+        hero.addView(road, FrameLayout.LayoutParams(MATCH, dp(150), Gravity.BOTTOM))
         val sp = SpeedometerView(this)
         speedo = sp
-        hero.addView(sp, FrameLayout.LayoutParams(MATCH, dp(240), Gravity.TOP))
+        hero.addView(sp, FrameLayout.LayoutParams(MATCH, dp(232), Gravity.TOP))
         val badge = Ui.text(this, "FORTHING", 11f, Palette.RED_LIGHT, true)
         badge.letterSpacing = 0.3f
         hero.addView(badge, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(12) })
-        list.addView(hero, LinearLayout.LayoutParams(MATCH, dp(320)).apply { bottomMargin = dp(12) })
+        val banner = Ui.text(this, "", 13f, Color.WHITE, true)
+        banner.setPadding(dp(12), dp(6), dp(12), dp(6))
+        banner.visibility = View.GONE
+        hazardBanner = banner
+        hero.addView(banner, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(122) })
+        list.addView(hero, LinearLayout.LayoutParams(MATCH, dp(350)).apply { bottomMargin = dp(12) })
         sp.setSpeed(speedKmh, false)
         sp.startupSweep()
 
@@ -392,7 +568,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         dashRec = statusTile(r1, "PHONE CAM", if (cam.recording) "● Recording" else "Standby · ${modeName(cam.mode)}")
         dashGps = statusTile(r1, "GPS", gpsText)
         dashDvr = statusTile(r2, "FACTORY DVR", if (dvrLive) "Live ✓" else "Not connected")
-        dashStorage = statusTile(r2, "STORAGE", Storage.summary(this))
+        dashRadar = statusTile(r2, "RADAR", if (RadarPrefs.alerts(this)) "Active · ${radar.offline.size} mapped" else "Muted")
         list.addView(r1, Ui.lp(this, 0, 8))
         list.addView(r2, Ui.lp(this, 0, 12))
 
@@ -400,27 +576,46 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val rb = Ui.button(this, if (cam.recording) "■ STOP REC" else "● START REC") { toggleRecord() }
         dashRecBtn = rb
         a1.addView(rb, Ui.weight(this))
-        a1.addView(Ui.button(this, "📡 LIVE DVR", Palette.SURFACE2, Palette.RED_LIGHT) {
-            showTab(2)
+        a1.addView(iconButton(LineIcon.DVR, "LIVE DVR", Palette.SURFACE2, Palette.RED_LIGHT) {
+            showTab(TAB_DVR)
             smartConnect()
         }, Ui.weight(this))
         list.addView(a1, Ui.lp(this, 0, 8))
 
-        val a2 = Ui.row(this)
-        a2.addView(Ui.button(this, "🤳 Selfie", Palette.SURFACE2, Palette.TEXT) {
-            setMode(CamMode.SELFIE)
-            showTab(1)
-        }, Ui.weight(this))
-        a2.addView(Ui.button(this, "⧉ Dual", Palette.SURFACE2, Palette.TEXT) {
-            setMode(CamMode.DUAL)
-            showTab(1)
-        }, Ui.weight(this))
-        a2.addView(Ui.button(this, "🎤 Voice", Palette.SURFACE2, Palette.TEXT) { startVoice() }, Ui.weight(this))
-        list.addView(a2, Ui.lp(this, 0, 8))
+        val rp = Ui.card(this, 12)
+        val rpTitle = Ui.text(this, "REPORT LIVE", 10f, Palette.RED_LIGHT, true)
+        rpTitle.letterSpacing = 0.12f
+        rp.addView(rpTitle)
+        val rr = Ui.row(this)
+        rr.addView(iconButton(LineIcon.RADAR, "Radar", Palette.SURFACE2, Palette.RED_LIGHT) { reportHazard(HazardType.CAMERA) }, Ui.weight(this, 3))
+        rr.addView(iconButton(LineIcon.RADAR, "Mobile", Palette.SURFACE2, Palette.AMBER) { reportHazard(HazardType.MOBILE) }, Ui.weight(this, 3))
+        rr.addView(iconButton(LineIcon.BUMP, "Bump", Palette.SURFACE2, Palette.AMBER) { reportHazard(HazardType.BUMP) }, Ui.weight(this, 3))
+        rp.addView(rr, Ui.lp(this, 8, 6))
+        val rs = Ui.text(this, radar.status, 11f, Palette.MUTED)
+        radarStatusText = rs
+        rp.addView(rs)
+        list.addView(rp, Ui.lp(this, 0, 8))
 
-        val credit = Ui.text(this, "Forthing Dash-Cam ${BuildConfig.VERSION_NAME} · Developed by Omar Montaser Omara", 11f, Palette.MUTED)
+        val a2 = Ui.row(this)
+        a2.addView(iconButton(LineIcon.CAMERA, "Selfie", Palette.SURFACE2, Palette.TEXT) {
+            setMode(CamMode.SELFIE)
+            showTab(TAB_CAMERA)
+        }, Ui.weight(this, 3))
+        a2.addView(iconButton(LineIcon.CAMERA, "Dual", Palette.SURFACE2, Palette.TEXT) {
+            setMode(CamMode.DUAL)
+            showTab(TAB_CAMERA)
+        }, Ui.weight(this, 3))
+        a2.addView(iconButton(LineIcon.PIN, "My Car", Palette.SURFACE2, Palette.TEXT) { showTab(TAB_PARK) }, Ui.weight(this, 3))
+        list.addView(a2, Ui.lp(this, 0, 8))
+        val a3 = Ui.row(this)
+        a3.addView(iconButton(LineIcon.MIC, "Voice", Palette.SURFACE2, Palette.TEXT) { startVoice() }, Ui.weight(this, 3))
+        a3.addView(iconButton(LineIcon.RADAR, "Open Radarbot", Palette.SURFACE2, Palette.TEXT) { launchRadarbot() }, Ui.weight(this, 3))
+        list.addView(a3, Ui.lp(this, 0, 8))
+
+        val credit = Ui.text(this, "Forthing Dash-Cam ${BuildConfig.VERSION_NAME} · Developed by Omar Montaser Omara\nCamera data © OpenStreetMap contributors (ODbL)", 10f, Palette.MUTED)
         credit.gravity = Gravity.CENTER
         list.addView(credit, Ui.lp(this, 10, 0))
+        lastAlert?.let { applyAlert(it) }
         return Ui.scroll(this, list)
     }
 
@@ -439,6 +634,166 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         CamMode.REAR -> "Rear"
         CamMode.SELFIE -> "Selfie"
         CamMode.DUAL -> "Dual"
+    }
+
+    // ------------------------------------------------------------------ Find My Car (GPS map)
+
+    private fun parkingView(): View {
+        parkView?.let {
+            refreshParking(true)
+            return it
+        }
+        val list = Ui.column(this)
+        list.setPadding(dp(14), dp(6), dp(14), dp(20))
+        list.tag = "stagger"
+        list.addView(Ui.text(this, "Find My Car", 20f, Palette.TEXT, true))
+        list.addView(Ui.text(this, "Save where you parked your Forthing and walk back to it.", 11f, Palette.MUTED), Ui.lp(this, 0, 10))
+
+        val mapCard = FrameLayout(this)
+        mapCard.background = Ui.bg(this, Color.BLACK, 22, Palette.STROKE)
+        mapCard.clipToOutline = true
+        val map = MapView(this)
+        map.setTileSource(TileSourceFactory.MAPNIK)
+        map.setMultiTouchControls(true)
+        map.zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+        map.overlayManager.tilesOverlay.setColorFilter(TilesOverlay.INVERT_COLORS)
+        map.controller.setZoom(17.0)
+        map.setOnTouchListener { v, _ ->
+            v.parent?.requestDisallowInterceptTouchEvent(true)
+            false
+        }
+        val me = MyLocationNewOverlay(GpsMyLocationProvider(this), map)
+        if (hasPerm(Manifest.permission.ACCESS_FINE_LOCATION)) me.enableMyLocation()
+        map.overlays.add(me)
+        myOverlay = me
+        parkMap = map
+        mapCard.addView(map, FrameLayout.LayoutParams(MATCH, MATCH))
+        val centerBtn = FrameLayout(this)
+        centerBtn.background = Ui.bg(this, Palette.RED, 22)
+        val cIcon = LineIcon(this, LineIcon.DRIVE)
+        cIcon.tint = Color.WHITE
+        centerBtn.addView(cIcon, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+        centerBtn.setOnClickListener { v ->
+            Anim.press(v)
+            lastLoc?.let { map.controller.animateTo(GeoPoint(it.latitude, it.longitude)) }
+        }
+        mapCard.addView(centerBtn, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(10), dp(10)) })
+        list.addView(mapCard, LinearLayout.LayoutParams(MATCH, dp(320)).apply { bottomMargin = dp(10) })
+
+        val info = Ui.text(this, "", 13f, Palette.TEXT, true)
+        parkInfo = info
+        list.addView(info, Ui.lp(this, 0, 10))
+        list.addView(iconButton(LineIcon.PIN, "SAVE MY CAR HERE", Palette.RED, Color.WHITE) { saveParking() }, Ui.lp(this, 0, 8))
+        val r = Ui.row(this)
+        r.addView(iconButton(LineIcon.WALK, "Walk to car", Palette.SURFACE2, Palette.TEXT) { walkToCar() }, Ui.weight(this))
+        r.addView(iconButton(LineIcon.SHARE, "Share", Palette.SURFACE2, Palette.TEXT) { shareParking() }, Ui.weight(this))
+        list.addView(r, Ui.lp(this, 0, 8))
+        list.addView(Ui.button(this, "Clear saved location", Palette.SURFACE2, Palette.MUTED) {
+            RadarPrefs.clearPark(this)
+            refreshParking(false)
+        }, Ui.lp(this, 0, 8))
+        list.addView(Ui.text(this, "Map © OpenStreetMap contributors", 10f, Palette.MUTED), Ui.lp(this, 4, 0))
+
+        val sv = Ui.scroll(this, list)
+        parkView = sv
+        refreshParking(true)
+        return sv
+    }
+
+    private fun carMarkerIcon(): BitmapDrawable? {
+        return try {
+            val src = BitmapFactory.decodeResource(resources, R.drawable.forthing_logo) ?: return null
+            BitmapDrawable(resources, Bitmap.createScaledBitmap(src, dp(46), dp(46), true))
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun refreshParking(center: Boolean) {
+        val map = parkMap ?: return
+        val lat = RadarPrefs.parkLat(this)
+        val lon = RadarPrefs.parkLon(this)
+        if (lat != null && lon != null) {
+            val gp = GeoPoint(lat, lon)
+            val m = parkMarker ?: Marker(map).also {
+                it.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                it.title = "My Forthing"
+                carMarkerIcon()?.let { d -> it.icon = d }
+                map.overlays.add(it)
+                parkMarker = it
+            }
+            m.position = gp
+            if (center) map.controller.setCenter(gp)
+        } else {
+            parkMarker?.let { map.overlays.remove(it) }
+            parkMarker = null
+            val l = lastLoc
+            if (center && l != null) map.controller.setCenter(GeoPoint(l.latitude, l.longitude))
+        }
+        map.invalidate()
+        updateParkInfo()
+    }
+
+    private fun updateParkInfo() {
+        val info = parkInfo ?: return
+        val lat = RadarPrefs.parkLat(this)
+        val lon = RadarPrefs.parkLon(this)
+        if (lat == null || lon == null) {
+            info.text = "No parking saved yet. Tap SAVE MY CAR HERE when you park."
+            return
+        }
+        val l = lastLoc
+        val since = dateFmt.format(Date(RadarPrefs.parkTime(this)))
+        if (l == null) {
+            info.text = "Parked $since"
+            return
+        }
+        val res = FloatArray(2)
+        Location.distanceBetween(l.latitude, l.longitude, lat, lon, res)
+        val dirs = listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+        val dir = dirs[(((res[1] + 360f + 22.5f) % 360f) / 45f).toInt() % 8]
+        val d = if (res[0] >= 1000f) String.format(Locale.US, "%.1f km", res[0] / 1000f) else "${res[0].toInt()} m"
+        info.text = "Your car is $d away · $dir\nParked $since"
+    }
+
+    private fun saveParking() {
+        val l = lastLoc
+        if (l == null) {
+            toast("Waiting for GPS…")
+            return
+        }
+        RadarPrefs.setPark(this, l.latitude, l.longitude)
+        Anim.flash(root, Palette.RED)
+        toast("Parking saved 🅿")
+        refreshParking(true)
+    }
+
+    private fun walkToCar() {
+        val lat = RadarPrefs.parkLat(this)
+        val lon = RadarPrefs.parkLon(this)
+        if (lat == null || lon == null) {
+            toast("Save your parking location first")
+            return
+        }
+        val url = String.format(Locale.US, "https://www.google.com/maps/dir/?api=1&destination=%.6f,%.6f&travelmode=walking", lat, lon)
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            toast("No maps app found")
+        }
+    }
+
+    private fun shareParking() {
+        val lat = RadarPrefs.parkLat(this)
+        val lon = RadarPrefs.parkLon(this)
+        if (lat == null || lon == null) {
+            toast("Save your parking location first")
+            return
+        }
+        val i = Intent(Intent.ACTION_SEND)
+        i.type = "text/plain"
+        i.putExtra(Intent.EXTRA_TEXT, String.format(Locale.US, "My Forthing is parked here: https://maps.google.com/?q=%.6f,%.6f", lat, lon))
+        startActivity(Intent.createChooser(i, "Share parking location"))
     }
 
     // ------------------------------------------------------------------ phone camera
@@ -562,7 +917,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         dashRecBtn?.text = if (rec) "■ STOP REC" else "● START REC"
         dashRec?.text = if (rec) "● Recording" else "Standby · ${modeName(cam.mode)}"
-        dashStorage?.text = Storage.summary(this)
     }
 
     // ------------------------------------------------------------------ factory DVR
@@ -614,15 +968,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         list.addView(r, Ui.lp(this, 0, 8))
         val r2 = Ui.row(this)
         r2.addView(Ui.button(this, "⛶ Full screen", Palette.SURFACE2, Palette.TEXT) { toggleFullScreen() }, Ui.weight(this))
-        r2.addView(Ui.button(this, "🩺 DVR check", Palette.SURFACE2, Palette.TEXT) { runDiagnostics() }, Ui.weight(this))
+        r2.addView(Ui.button(this, "DVR check", Palette.SURFACE2, Palette.TEXT) { runDiagnostics() }, Ui.weight(this))
         list.addView(r2, Ui.lp(this, 0, 10))
 
         val sd = Ui.card(this)
-        section(sd, "💾 DVR SD card")
+        section(sd, "DVR SD card")
         sd.addView(Ui.text(this, "Browse and download recordings saved on the car DVR. Erasing stays locked until the DVR confirms it accepts the command.", 12f, Palette.MUTED))
         val sdStatus = Ui.text(this, "", 12f, Palette.TEXT)
         val sdList = Ui.column(this)
-        sd.addView(Ui.button(this, "🔍 Scan DVR recordings", Palette.SURFACE2, Palette.RED_LIGHT) { scanSd(sdStatus, sdList) }, Ui.lp(this, 10, 8))
+        sd.addView(Ui.button(this, "Scan DVR recordings", Palette.SURFACE2, Palette.RED_LIGHT) { scanSd(sdStatus, sdList) }, Ui.lp(this, 10, 8))
         sd.addView(sdStatus, Ui.lp(this, 0, 6))
         sd.addView(sdList)
         val fmt = Ui.button(this, "🔒 ERASE DVR SD CARD", Palette.SURFACE2, Palette.MUTED) { confirmFormat(sdStatus) }
@@ -636,7 +990,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         lt.typeface = Typeface.MONOSPACE
         logText = lt
         logCard.addView(lt)
-        logCard.addView(Ui.button(this, "⇪ Share log", Palette.SURFACE2, Palette.TEXT) { shareLog() }, Ui.lp(this, 10, 0))
+        logCard.addView(Ui.button(this, "Share log", Palette.SURFACE2, Palette.TEXT) { shareLog() }, Ui.lp(this, 10, 0))
         list.addView(logCard, Ui.lp(this, 0, 10))
 
         val sv = Ui.scroll(this, list)
@@ -926,7 +1280,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun clipRow(f: File): View {
         val c = Ui.card(this, 12)
         val locked = f.name.startsWith("LOCKED_")
-        c.addView(Ui.text(this, (if (locked) "🔒 " else "🎬 ") + f.name, 13f, Palette.TEXT, true))
+        c.addView(Ui.text(this, (if (locked) "🔒 " else "") + f.name, 13f, Palette.TEXT, true))
         c.addView(Ui.text(this, fmtSize(f.length()) + " · " + dateFmt.format(Date(f.lastModified())), 11f, Palette.MUTED))
         val r = Ui.row(this)
         r.addView(Ui.button(this, "▶ Play", Palette.SURFACE2, Palette.TEXT) { openFile(f, false) }, Ui.weight(this, 3))
@@ -993,6 +1347,58 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         about.addView(dev, Ui.lp(this, 6, 0))
         list.addView(about, Ui.lp(this, 0, 12))
 
+        val rd = Ui.card(this)
+        section(rd, "Radar & speed bumps")
+        rd.addView(Ui.text(this, "Alerts", 12f, Palette.MUTED))
+        rd.addView(choiceRow(listOf("On", "Muted"), if (RadarPrefs.alerts(this)) 0 else 1) { i -> RadarPrefs.setAlerts(this, i == 0) }, Ui.lp(this, 4, 10))
+        rd.addView(Ui.text(this, "Voice language", 12f, Palette.MUTED))
+        rd.addView(choiceRow(listOf("English", "العربية"), if (RadarPrefs.arabic(this)) 1 else 0) { i ->
+            RadarPrefs.setArabic(this, i == 1)
+            radar.say(if (i == 1) "تم تفعيل التنبيهات بالعربية" else "English radar alerts on")
+        }, Ui.lp(this, 4, 10))
+        rd.addView(Ui.text(this, "Warning distance", 12f, Palette.MUTED))
+        val dists = listOf(300, 500, 700, 1000, 1500)
+        rd.addView(choiceRow(listOf("300", "500", "700", "1000", "1500 m"), dists.indexOf(RadarPrefs.distance(this))) { i -> RadarPrefs.setDistance(this, dists[i]) }, Ui.lp(this, 4, 10))
+        rd.addView(Ui.text(this, "Speed-bump warnings", 12f, Palette.MUTED))
+        rd.addView(choiceRow(listOf("On", "Off"), if (RadarPrefs.bumps(this)) 0 else 1) { i -> RadarPrefs.setBumps(this, i == 0) }, Ui.lp(this, 4, 10))
+        rd.addView(Ui.text(this, radar.status + "\nFixed cameras & speed bumps you report are shared live on OpenStreetMap (#ForthingDashCam). Camera data © OpenStreetMap contributors, ODbL.", 11f, Palette.MUTED))
+        val rr = Ui.row(this)
+        rr.addView(Ui.button(this, "Refresh live data", Palette.SURFACE2, Palette.TEXT) {
+            radar.refreshNow(lastLoc)
+            toast("Refreshing live radar data…")
+        }, Ui.weight(this))
+        rr.addView(Ui.button(this, "Clear my reports", Palette.SURFACE2, Palette.MUTED) {
+            radar.clearMyReports()
+            toast("Your saved reports were cleared")
+        }, Ui.weight(this))
+        rd.addView(rr, Ui.lp(this, 10, 6))
+        rd.addView(iconButton(LineIcon.RADAR, "Open Radarbot alongside Forthing", Palette.SURFACE2, Palette.RED_LIGHT) { launchRadarbot() }, Ui.lp(this, 4, 0))
+        list.addView(rd, Ui.lp(this, 0, 12))
+
+        val cs = Ui.card(this)
+        section(cs, "Live mobile-radar sharing (optional)")
+        cs.addView(Ui.text(this, "To share MOBILE radars live between Forthing drivers, paste a community server (Supabase project URL + anon key). See V7.1-SETUP.md.", 11f, Palette.MUTED))
+        val urlIn = EditText(this)
+        urlIn.hint = "https://xxxx.supabase.co"
+        urlIn.setText(RadarPrefs.serverUrl(this))
+        urlIn.setTextColor(Palette.TEXT)
+        urlIn.setHintTextColor(Palette.MUTED)
+        urlIn.textSize = 13f
+        val keyIn = EditText(this)
+        keyIn.hint = "anon public key"
+        keyIn.setText(RadarPrefs.serverKey(this))
+        keyIn.setTextColor(Palette.TEXT)
+        keyIn.setHintTextColor(Palette.MUTED)
+        keyIn.textSize = 13f
+        cs.addView(urlIn)
+        cs.addView(keyIn)
+        cs.addView(Ui.button(this, "Save server", Palette.SURFACE2, Palette.TEXT) {
+            RadarPrefs.setServer(this, urlIn.text.toString(), keyIn.text.toString())
+            radar.refreshNow(lastLoc)
+            toast("Community server saved")
+        }, Ui.lp(this, 8, 0))
+        list.addView(cs, Ui.lp(this, 0, 12))
+
         val rc = Ui.card(this)
         section(rc, "Phone recording")
         rc.addView(Ui.text(this, "Default camera", 12f, Palette.MUTED))
@@ -1024,9 +1430,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         list.addView(dc, Ui.lp(this, 0, 12))
 
         val vc = Ui.card(this)
-        section(vc, "🎤 Voice commands")
+        section(vc, "Voice commands")
         vc.addView(Ui.text(this,
-            "Tap the red mic, then say:\n• \"Start recording\" / \"Stop recording\"\n• \"Rear camera\" / \"Selfie\" / \"Dual camera\"\n• \"Live DVR\" / \"Car camera\"\n• \"Dashboard\" / \"Clips\" / \"Settings\"\nArabic also works: سجل، وقف، سيلفي، خلفي، الكاميرا، الرئيسية",
+            "Tap the red mic, then say:\n• \"Start recording\" / \"Stop recording\"\n• \"Rear camera\" / \"Selfie\" / \"Dual camera\"\n• \"Live DVR\"\n• \"Report radar\" / \"Report bump\" / \"Mobile radar\"\n• \"Save parking\" / \"Where is my car\"\n• \"Dashboard\" / \"Clips\" / \"Settings\"\nArabic: سجل، وقف، رادار، مطب، اركن، عربيتي فين، الرئيسية",
             12f, Palette.TEXT))
         list.addView(vc, Ui.lp(this, 0, 12))
         return Ui.scroll(this, list)
@@ -1075,6 +1481,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun handleVoice(s: String) {
         toast("🎤 \"$s\"")
         when {
+            has(s, "bump", "مطب") -> reportHazard(HazardType.BUMP)
+            has(s, "mobile radar", "رادار متحرك") -> reportHazard(HazardType.MOBILE)
+            has(s, "report radar", "radar here", "بلغ رادار", "رادار") -> reportHazard(HazardType.CAMERA)
+            has(s, "save parking", "park here", "اركن", "حفظ الركنة") -> saveParking()
+            has(s, "where is my car", "find my car", "my car", "parking", "عربيتي", "العربية فين") -> showTab(TAB_PARK)
             has(s, "stop", "وقف", "اوقف", "إيقاف") -> {
                 if (cam.recording) toggleRecord() else stopLive()
             }
@@ -1083,24 +1494,25 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
             has(s, "selfie", "front", "سيلفي", "امامي", "أمامي") -> {
                 setMode(CamMode.SELFIE)
-                showTab(1)
+                showTab(TAB_CAMERA)
             }
             has(s, "dual", "both", "مزدوج", "الاثنين") -> {
                 setMode(CamMode.DUAL)
-                showTab(1)
+                showTab(TAB_CAMERA)
             }
             has(s, "rear", "back", "خلفي", "الخلفية") -> {
                 setMode(CamMode.REAR)
-                showTab(1)
+                showTab(TAB_CAMERA)
             }
             has(s, "dvr", "live", "car camera", "كاميرا العربية", "كاميرا السيارة", "مباشر", "الكاميرا") -> {
-                showTab(2)
+                showTab(TAB_DVR)
                 smartConnect()
             }
-            has(s, "clip", "video", "فيديو", "الفيديوهات", "تسجيلات") -> showTab(3)
-            has(s, "setting", "اعدادات", "الإعدادات") -> showTab(4)
-            has(s, "dashboard", "home", "الرئيسية", "العداد") -> showTab(0)
-            else -> toast("Command not recognised – try \"start recording\" or \"live DVR\"")
+            has(s, "radarbot") -> launchRadarbot()
+            has(s, "clip", "video", "فيديو", "الفيديوهات", "تسجيلات") -> showTab(TAB_CLIPS)
+            has(s, "setting", "اعدادات", "الإعدادات") -> showTab(TAB_SETTINGS)
+            has(s, "dashboard", "home", "الرئيسية", "العداد") -> showTab(TAB_DRIVE)
+            else -> toast("Command not recognised – try \"report radar\" or \"start recording\"")
         }
     }
 }
