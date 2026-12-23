@@ -1,0 +1,1 @@
+Upload each app/src/main/res folder to the same location in GitHub. In app/src/main/AndroidManifest.xml set application android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:label="Forthing Dash-Cam". Then rebuild APK in Actions. This is an icon patch, not an APK. Original user image used unchanged for drawable-nodpi.
