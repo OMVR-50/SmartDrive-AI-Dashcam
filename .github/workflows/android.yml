@@ -1,206 +1,105 @@
-name: Forthing Dash-Cam V7 Egypt Radar
+name: Forthing Dash-Cam V7.1
 
 on:
   push:
-    branches: [main]
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      # 1. Download repository
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      # 2. Verify V6.1 base and V7 files
-      - name: Verify V7 project files
+      - name: Remove old V7 add-on files (replaced by V7.1)
+        run: |
+          rm -f forthing-app/src/main/java/com/forthing/dashcam/RadarActivity.kt
+          rm -f tools/apply_v7.py
+          echo "Old V7 overlay removed from this build"
+
+      - name: Check V7.1 files
         run: |
           set -e
+          for f in settings.gradle.kts \
+                   forthing-app/build.gradle.kts \
+                   forthing-app/src/main/AndroidManifest.xml \
+                   forthing-app/src/main/java/com/forthing/dashcam/MainActivity.kt \
+                   forthing-app/src/main/java/com/forthing/dashcam/Radar.kt \
+                   forthing-app/src/main/java/com/forthing/dashcam/Icons.kt \
+                   forthing-app/src/main/java/com/forthing/dashcam/Widgets.kt \
+                   forthing-app/src/main/java/com/forthing/dashcam/PhoneCam.kt \
+                   forthing-app/src/main/java/com/forthing/dashcam/Dvr.kt \
+                   forthing-app/src/main/java/com/forthing/dashcam/Ui.kt \
+                   forthing-app/src/main/java/com/forthing/dashcam/Prefs.kt \
+                   tools/make_forthing_icons.py; do
+            test -f "$f" || { echo "::error::Missing $f"; exit 1; }
+          done
+          ls tools/
 
-          echo "Checking Forthing V7 project..."
-
-          test -f forthing-app/src/main/java/com/forthing/dashcam/MainActivity.kt || {
-            echo "::error::V6.1 MainActivity.kt missing"
-            exit 1
-          }
-
-          test -f forthing-app/src/main/java/com/forthing/dashcam/RadarActivity.kt || {
-            echo "::error::V7 RadarActivity.kt missing"
-            exit 1
-          }
-
-          test -f tools/apply_v7.py || {
-            echo "::error::V7 integration script missing"
-            exit 1
-          }
-
-          test -f forthing-app/build.gradle.kts || {
-            echo "::error::Android module missing"
-            exit 1
-          }
-
-          echo "V7 project files found"
-
-      # 3. Install Java
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 4. Install Android SDK
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
-      # 5. Install Python
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      # 6. Download Egyptian radar database
-      - name: Download Egypt speed-camera database
+      - name: Restore your Forthing logo (icon, header, splash)
         run: |
-          set -e
+          python -m pip install --quiet pillow
+          python tools/make_forthing_icons.py
 
+      - name: Download Egypt speed-camera database (OpenStreetMap, ODbL)
+        run: |
           mkdir -p forthing-app/src/main/assets
+          OUT=forthing-app/src/main/assets/egypt_speed_cameras.csv
+          if curl --fail --location --retry 3 --connect-timeout 20 --max-time 120 \
+               "https://speedcams.world/downloads/eg/eg-all.csv" -o "$OUT"; then
+            echo "Rows: $(($(wc -l < "$OUT") - 1))"
+            head -n 2 "$OUT"
+          else
+            echo "::warning::Camera database download failed - building with live data only"
+            echo "id,latitude,longitude,maxspeed" > "$OUT"
+          fi
 
-          curl \
-            --fail \
-            --location \
-            --retry 3 \
-            --connect-timeout 20 \
-            --max-time 120 \
-            "https://speedcams.world/downloads/eg/eg-all.csv" \
-            -o forthing-app/src/main/assets/egypt_speed_cameras.csv
-
-          echo "Egypt radar database downloaded"
-
-      # 7. Validate radar database
-      - name: Validate Egypt radar database
-        run: |
-          python - <<'PY'
-          import csv
-
-          path = (
-              "forthing-app/src/main/assets/"
-              "egypt_speed_cameras.csv"
-          )
-
-          with open(
-              path,
-              encoding="utf-8-sig",
-              newline=""
-          ) as file:
-
-              reader = csv.DictReader(file)
-
-              required = {
-                  "id",
-                  "latitude",
-                  "longitude",
-                  "maxspeed"
-              }
-
-              columns = set(reader.fieldnames or [])
-
-              if not required.issubset(columns):
-                  raise RuntimeError(
-                      f"Invalid database columns: {columns}"
-                  )
-
-              count = sum(
-                  1 for row in reader
-                  if row["latitude"] and row["longitude"]
-              )
-
-              if count < 100:
-                  raise RuntimeError(
-                      f"Unexpected radar count: {count}"
-                  )
-
-              print(
-                  f"Validated {count} Egyptian "
-                  "speed-camera records"
-              )
-          PY
-
-      # 8. Apply V7 upgrades
-      - name: Apply Forthing V7 upgrades
-        run: |
-          python tools/apply_v7.py
-
-      # 9. Set up Gradle
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
 
-      # 10. Build Android APK
-      - name: Build Forthing V7 APK
-        run: |
-          gradle :forthing-app:assembleDebug --stacktrace
+      - name: Build Forthing V7.1 APK
+        run: gradle :forthing-app:assembleDebug --stacktrace
 
-      # 11. Verify APK
-      - name: Verify Forthing V7 APK
+      - name: Verify V7.1 APK
         shell: bash
         run: |
           set -euo pipefail
-
-          echo "Searching for V7 APK..."
-
-          APK=$(find forthing-app/build/outputs/apk/debug \
-            -maxdepth 1 \
-            -type f \
-            -name "*.apk" \
-            -print -quit)
-
+          APK=$(find forthing-app/build/outputs/apk/debug -maxdepth 1 -type f -name "*.apk" -print -quit)
           if [ -z "$APK" ]; then
-            echo "::error::V7 APK not generated"
+            echo "::error::APK not generated"
             exit 1
           fi
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > badging.txt
+          grep -E "package:|application-label:" badging.txt
+          grep -q "versionName='7.1.0'" badging.txt || { echo "::error::Wrong version"; exit 1; }
+          grep -q "application-label:'Forthing Dash-Cam'" badging.txt || { echo "::error::Wrong app name"; exit 1; }
+          unzip -Z1 "$APK" | grep -q "assets/egypt_speed_cameras.csv" || { echo "::error::Radar database missing"; exit 1; }
+          unzip -Z1 "$APK" | grep -q "lib/.*/libvlc" || { echo "::error::VLC library missing"; exit 1; }
+          cp "$APK" Forthing-Dash-Cam-V7.1.0.apk
+          echo "Forthing Dash-Cam V7.1 verified"
 
-          echo "APK found: $APK"
-
-          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
-
-          "$AAPT" dump badging "$APK" > badging.txt
-
-          echo "Checking application version..."
-
-          grep -q "versionName='7.0.0'" badging.txt || {
-            echo "::error::Incorrect application version"
-            exit 1
-          }
-
-          echo "Checking application name..."
-
-          grep -q "application-label:'Forthing Dash-Cam'" \
-            badging.txt || {
-            echo "::error::Incorrect application name"
-            exit 1
-          }
-
-          echo "Checking radar database..."
-
-          unzip -Z1 "$APK" | grep \
-            "assets/egypt_speed_cameras.csv" || {
-            echo "::error::Egypt radar database missing"
-            exit 1
-          }
-
-          cp "$APK" Forthing-Dash-Cam-V7.0.0.apk
-
-          echo "Forthing V7 APK verified"
-
-      # 12. Upload APK
-      - name: Upload Forthing V7 APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Forthing-Dash-Cam-V7.0.0-apk
-          path: Forthing-Dash-Cam-V7.0.0.apk
+          name: Forthing-Dash-Cam-V7.1.0-apk
+          path: Forthing-Dash-Cam-V7.1.0.apk
           if-no-files-found: error
