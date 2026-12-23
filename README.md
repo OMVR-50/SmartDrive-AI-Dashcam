@@ -1,23 +1,24 @@
-# SmartDrive AI Dashcam – V3
+# Forthing Dash-Cam V4 upgrade for your existing working V3 repository
 
-Android phone dashcam (Kotlin, CameraX, Media3). Min Android 8.0, target Android 15.
+This is a **V4 upgrade overlay**, not a standalone project. It keeps your existing working V3 CameraX, RTSP, GPS and recording files. Upload the contents of this ZIP to the **root of your existing GitHub repository**. The workflow runs `tools/brand_v4.py` during the build to apply the name, logo, dashboard motion and licensing UI to the V3 MainActivity.
 
-## Features
-- Professional dark dashboard: live preview with REC / time / speed overlays, speed, trip, storage and clip cards, battery & temperature chip, English / Arabic (RTL)
-- Background recording through a foreground service (continues with screen off or app minimised), notification with Protect / Stop
-- Loop recording in 1 / 3 / 5 minute segments, 720p / 1080p / 4K (auto fallback), optional audio
-- Automatic storage management: oldest unprotected clips are replaced at the chosen limit (4–64 GB)
-- Impact detection (Low / Medium / High): protects the current and previous clip
-- Manual protect, lock / unlock, delete, in-app player, share, save to Gallery (Movies/SmartDrive)
-- GPS speed, trip distance, max speed, GPX route files, per-clip .srt subtitle with time, speed and coordinates
-- Trips history with totals, map, GPX export
-- Wi-Fi dashcam live view for cameras with standard RTSP / HLS / HTTP streams
+## Included
+- Forthing Dash-Cam app label and original red/silver SUV-inspired launcher icon.
+- `Developed by Omar monttaser omara` in Settings/About.
+- Red-accent animated vehicle card on the Drive dashboard.
+- Premium locking for Trips with a **local seven-day preview**. This is NOT a paid licensing service. No license key is issued.
+- Core recording, Stop, local playback and protection remain accessible.
 
-## Build
-Upload all files to the repository root (including `.github/workflows/android.yml`), commit to `main`.
-GitHub Actions builds `SmartDrive-AI-V3-debug-apk`.
+## Installation
+1. Back up the working `main` branch.
+2. Extract ZIP, upload its contents (not the enclosing folder) to the repository root, including hidden `.github` folder.
+3. Replace `.github/workflows/android.yml` with the version in this package. If GitHub web uploader won't overwrite it, open that file in GitHub and paste the new workflow content using the Edit pencil.
+4. Commit. Actions > Forthing Dash-Cam V4 APK. Download the artifact if green.
+5. Do not delete the existing `app/src/main/java/com/smartdrive/dashcam/MainActivity.kt` or other V3 code. The build-time patch needs them.
 
-## Limits
-- Proprietary dashcams that only work with their own app are not supported.
-- Impact detection is heuristic, not a certified crash detector.
-- Recording with the screen off depends on the phone maker's battery policy; disable battery optimization for the app.
+## Known limitations
+- No official Forthing trademark/logo: icon is original artwork inspired by a sporty SUV.
+- Paid licensing requires a backend or store purchase validation; this is a preview UI only.
+- Factory camera's RTSP handshake is not fixed by this visual upgrade. Your earlier V3 Source error remains a separate diagnostic task.
+- V4 compilation has NOT been tested locally. Review GitHub Actions logs before installing.
+- Visual in this file was generated with Microsoft Copilot.
