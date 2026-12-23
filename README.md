@@ -1,12 +1,23 @@
-# SmartDrive AI Dashcam
+# SmartDrive AI Dashcam – V3
 
-Initial Android UI starter project (NOT a functioning dashcam). Includes a dark dashboard and GitHub Actions debug APK workflow.
+Android phone dashcam (Kotlin, CameraX, Media3). Min Android 8.0, target Android 15.
 
-## Build on GitHub
-1. Create a public or private repository named `SmartDrive-AI-Dashcam`.
-2. Upload the **contents** of this ZIP to the repository root (including `.github/workflows/android.yml`).
-3. Open Actions > Android APK > Run workflow, or push to `main`.
-4. Download the `SmartDrive-AI-debug-apk` artifact from the completed run, extract it and install the APK on your Android phone (if device policy allows).
+## Features
+- Professional dark dashboard: live preview with REC / time / speed overlays, speed, trip, storage and clip cards, battery & temperature chip, English / Arabic (RTL)
+- Background recording through a foreground service (continues with screen off or app minimised), notification with Protect / Stop
+- Loop recording in 1 / 3 / 5 minute segments, 720p / 1080p / 4K (auto fallback), optional audio
+- Automatic storage management: oldest unprotected clips are replaced at the chosen limit (4–64 GB)
+- Impact detection (Low / Medium / High): protects the current and previous clip
+- Manual protect, lock / unlock, delete, in-app player, share, save to Gallery (Movies/SmartDrive)
+- GPS speed, trip distance, max speed, GPX route files, per-clip .srt subtitle with time, speed and coordinates
+- Trips history with totals, map, GPX export
+- Wi-Fi dashcam live view for cameras with standard RTSP / HLS / HTTP streams
 
-## Limitations
-No camera recording, Wi-Fi dashcam protocol, GPS, AI, storage, or Arabic translations yet. The UI is a prototype. Build has not been executed or validated here. External camera support needs hardware/protocol verification. Android permissions and foreground service handling must be implemented and tested before real driving use.
+## Build
+Upload all files to the repository root (including `.github/workflows/android.yml`), commit to `main`.
+GitHub Actions builds `SmartDrive-AI-V3-debug-apk`.
+
+## Limits
+- Proprietary dashcams that only work with their own app are not supported.
+- Impact detection is heuristic, not a certified crash detector.
+- Recording with the screen off depends on the phone maker's battery policy; disable battery optimization for the app.
