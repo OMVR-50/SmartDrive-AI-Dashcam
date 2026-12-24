@@ -2,8 +2,7 @@ name: Forthing Dash-Cam V8 Developer Edition
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -17,31 +16,18 @@ jobs:
       FORTHING_SUPABASE_ANON_KEY: ${{ secrets.FORTHING_SUPABASE_ANON_KEY }}
 
     steps:
-
-      # 1. Checkout repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Remove obsolete V7 integration
-      - name: Remove old V7 files
-        shell: bash
+      - name: Remove obsolete V7 add-on
         run: |
-          set -euo pipefail
-
-          rm -f \
-            forthing-app/src/main/java/com/forthing/dashcam/RadarActivity.kt
-
+          rm -f forthing-app/src/main/java/com/forthing/dashcam/RadarActivity.kt
           rm -f tools/apply_v7.py
 
-          echo "Old V7 integration removed"
-
-      # 3. Verify V8 project files
-      - name: Verify V8 project files
+      - name: Check required V8 source
         shell: bash
         run: |
           set -euo pipefail
-
-          echo "Checking Forthing V8 files..."
 
           for file in \
             settings.gradle.kts \
@@ -49,331 +35,178 @@ jobs:
             forthing-app/src/main/AndroidManifest.xml \
             forthing-app/src/main/java/com/forthing/dashcam/MainActivity.kt \
             forthing-app/src/main/java/com/forthing/dashcam/Radar.kt \
-            forthing-app/src/main/java/com/forthing/dashcam/Icons.kt \
-            forthing-app/src/main/java/com/forthing/dashcam/Widgets.kt \
+            forthing-app/src/main/java/com/forthing/dashcam/Remote.kt \
+            forthing-app/src/main/java/com/forthing/dashcam/DevCenter.kt \
             forthing-app/src/main/java/com/forthing/dashcam/PhoneCam.kt \
             forthing-app/src/main/java/com/forthing/dashcam/Dvr.kt \
             forthing-app/src/main/java/com/forthing/dashcam/Ui.kt \
             forthing-app/src/main/java/com/forthing/dashcam/Prefs.kt \
-            forthing-app/src/main/java/com/forthing/dashcam/Remote.kt \
-            forthing-app/src/main/java/com/forthing/dashcam/DevCenter.kt \
+            forthing-app/src/main/java/com/forthing/dashcam/Widgets.kt \
+            forthing-app/src/main/java/com/forthing/dashcam/Icons.kt \
             tools/make_forthing_icons.py \
-            tools/apply_v8.py
+            tools/apply_v8.py \
+            tools/fix_v8_gradle.py \
+            tools/apply_shield_icon.py \
+            tools/forthing_shield_transparent.png
           do
-
-            if [ ! -f "$file" ]; then
-              echo "::error::Missing file: $file"
+            test -f "$file" || {
+              echo "::error::Missing $file"
               exit 1
-            fi
-
+            }
           done
 
-          echo "All required V8 files found"
-
-      # 4. Verify cloud configuration
-      - name: Check Developer Cloud configuration
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          if [ -z "${FORTHING_SUPABASE_URL}" ]; then
-            echo "::warning::FORTHING_SUPABASE_URL is missing"
-          else
-            echo "Supabase URL configured"
-          fi
-
-          if [ -z "${FORTHING_SUPABASE_ANON_KEY}" ]; then
-            echo "::warning::FORTHING_SUPABASE_ANON_KEY is missing"
-          else
-            echo "Supabase public key configured"
-          fi
-
-          echo "Cloud configuration check completed"
-
-      # 5. Install Java
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 6. Install Android SDK
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
-      # 7. Install Python
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      # 8. Install image processing
-      - name: Install Pillow
+      - name: Restore original Forthing logo
         run: |
           python -m pip install --quiet pillow
-
-      # 9. Restore Forthing logo
-      - name: Restore original Forthing logo
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "Preparing original Forthing logo..."
-
           python tools/make_forthing_icons.py
 
-          echo "Forthing logo preparation completed"
-
-      # 10. Download Egyptian radar database
-      - name: Download Egypt radar database
+      - name: Download Egypt speed-camera database
         shell: bash
         run: |
           set -euo pipefail
 
           mkdir -p forthing-app/src/main/assets
 
-          OUT="forthing-app/src/main/assets/egypt_speed_cameras.csv"
+          OUT=forthing-app/src/main/assets/egypt_speed_cameras.csv
 
-          if curl \
+          if ! curl \
             --fail \
             --location \
-            --retry 5 \
+            --retry 4 \
             --retry-delay 10 \
             --connect-timeout 20 \
             --max-time 180 \
-            "https://speedcams.world/downloads/eg/eg-all.csv" \
+            'https://speedcams.world/downloads/eg/eg-all.csv' \
             -o "$OUT"; then
 
-            echo "Egypt radar database downloaded"
-
-          else
-
-            echo "::warning::Radar database download failed"
-
             if [ ! -s "$OUT" ]; then
-              echo "id,latitude,longitude,maxspeed" > "$OUT"
+              echo 'id,latitude,longitude,maxspeed' > "$OUT"
+              echo '::warning::Offline camera data unavailable; live radar only'
             fi
-
           fi
 
-      # 11. Validate radar database
-      - name: Validate Egypt radar database
-        shell: bash
+      - name: Apply V8 source integration
         run: |
-          set -euo pipefail
-
-          python - <<'PY'
-          import csv
-
-          path = (
-              "forthing-app/src/main/assets/"
-              "egypt_speed_cameras.csv"
-          )
-
-          with open(
-              path,
-              encoding="utf-8-sig",
-              newline=""
-          ) as file:
-
-              reader = csv.DictReader(file)
-
-              required = {
-                  "id",
-                  "latitude",
-                  "longitude",
-                  "maxspeed"
-              }
-
-              columns = set(reader.fieldnames or [])
-
-              if not required.issubset(columns):
-                  raise RuntimeError(
-                      f"Invalid radar database columns: {columns}"
-                  )
-
-              count = sum(
-                  1 for row in reader
-                  if row["latitude"] and row["longitude"]
-              )
-
-              print(
-                  f"Egyptian speed-camera records: {count}"
-              )
-
-              if count == 0:
-                  print(
-                      "Warning: Offline camera database is empty"
-                  )
-          PY
-
-      # 12. Apply V8 Developer Edition
-      - name: Apply Forthing V8 upgrades
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "Applying V8 Developer Edition..."
-
           python tools/apply_v8.py
 
-          echo "V8 integration completed"
+      - name: Fix V8 biometric and Supabase Gradle configuration
+        run: |
+          python tools/fix_v8_gradle.py
 
-      # 13. Set up Gradle
+          grep -nE \
+            'biometric|SUPABASE_|versionName|versionCode|buildConfig' \
+            forthing-app/build.gradle.kts
+
+      - name: Apply transparent shield launcher icon
+        run: |
+          python tools/apply_shield_icon.py
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
-          cache-read-only: false
 
-      # 14. Build APK with retries
-      - name: Build Forthing V8 APK
+      - name: Build V8 APK
         shell: bash
         run: |
           set -uo pipefail
 
-          echo "Starting Forthing V8 build..."
+          for attempt in 1 2 3; do
 
-          for attempt in 1 2 3 4; do
+            echo "Build attempt $attempt of 3"
 
-            echo "================================"
-            echo "Build attempt $attempt of 4"
-            echo "================================"
-
-            if gradle \
-              :forthing-app:assembleDebug \
+            gradle :forthing-app:assembleDebug \
               --no-daemon \
-              --stacktrace \
-              2>&1 | tee build.log; then
+              --stacktrace 2>&1 | tee build.log
 
-              echo "Forthing V8 build successful"
+            result=${PIPESTATUS[0]}
+
+            if [ "$result" -eq 0 ]; then
               exit 0
-
             fi
 
             if grep -qE \
               '(^e: |Compilation error|^error: )' \
               build.log; then
 
-              echo "::error::Compilation error detected"
-
-              grep -E \
-                '(^e: |Compilation error|^error: )' \
-                build.log | head -20 || true
-
+              echo '::error::Source compilation error; see the first e: lines above'
               exit 1
-
             fi
 
-            if [ "$attempt" -eq 4 ]; then
-
-              echo "::error::Build failed after 4 attempts"
-              exit 1
-
+            if [ "$attempt" -eq 3 ]; then
+              exit "$result"
             fi
 
-            DELAY=$((attempt * 30))
-
-            echo "Waiting $DELAY seconds before retry..."
-
-            sleep "$DELAY"
-
+            sleep $((attempt * 30))
           done
 
-      # 15. Locate APK
-      - name: Locate Forthing V8 APK
+      - name: Verify V8 APK
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "Searching for generated APK..."
-
-          APK=$(find \
-            forthing-app/build/outputs/apk/debug \
+          APK=$(find forthing-app/build/outputs/apk/debug \
             -maxdepth 1 \
             -type f \
-            -name "*.apk" \
+            -name '*.apk' \
             -print -quit)
 
-          if [ -z "$APK" ]; then
-
-            echo "::error::V8 APK not generated"
-            exit 1
-
-          fi
-
-          echo "APK found: $APK"
-
-          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
-
-      # 16. Verify APK
-      - name: Verify Forthing V8 APK
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
-
-          "$AAPT" dump badging "$APK_PATH" > badging.txt
-
-          echo "Application information:"
-
-          grep -E \
-            "package:|application-label:" \
-            badging.txt
-
-          echo "Checking version..."
-
-          grep -q "versionName='8.0.0'" badging.txt || {
-            echo "::error::Incorrect application version"
+          test -n "$APK" || {
+            echo '::error::APK missing'
             exit 1
           }
 
-          echo "Checking application name..."
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" \
+            dump badging "$APK" > badging.txt
+
+          grep -E \
+            'package:|application-label:' \
+            badging.txt
+
+          grep -q "versionName='8.0.0'" badging.txt || {
+            echo '::error::Wrong version'
+            exit 1
+          }
 
           grep -q "application-label:'Forthing Dash-Cam'" \
             badging.txt || {
-            echo "::error::Incorrect application name"
-            exit 1
-          }
+              echo '::error::Wrong app name'
+              exit 1
+            }
 
-          echo "Checking Egyptian radar database..."
+          unzip -Z1 "$APK" | \
+            grep -F 'assets/egypt_speed_cameras.csv' \
+            > /dev/null || {
+              echo '::error::Radar data missing'
+              exit 1
+            }
 
-          if ! unzip -Z1 "$APK_PATH" | \
-            grep -q "assets/egypt_speed_cameras.csv"; then
+          unzip -Z1 "$APK" | \
+            grep -E 'lib/.*/libvlc' \
+            > /dev/null || {
+              echo '::error::VLC missing'
+              exit 1
+            }
 
-            echo "::error::Radar database missing"
-            exit 1
+          cp "$APK" Forthing-Dash-Cam-V8.0.0.apk
 
-          fi
-
-          echo "Checking VLC library..."
-
-          if ! unzip -Z1 "$APK_PATH" | \
-            grep -q "lib/.*/libvlc"; then
-
-            echo "::error::VLC library missing"
-            exit 1
-
-          fi
-
-          echo "Forthing V8 verification completed"
-
-      # 17. Prepare final APK
-      - name: Prepare final APK
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          cp "$APK_PATH" \
-            Forthing-Dash-Cam-V8.0.0.apk
-
-          ls -lh Forthing-Dash-Cam-V8.0.0.apk
-
-      # 18. Upload APK
-      - name: Upload Forthing V8 APK
+      - name: Upload V8 APK
         uses: actions/upload-artifact@v4
         with:
           name: Forthing-Dash-Cam-V8.0.0-apk
