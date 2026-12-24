@@ -152,20 +152,35 @@ jobs:
 
           echo "Supabase secrets configured."
 
-      # 11. RADAR DATABASE
-      - name: Verify Egypt radar database
+      # 11. DOWNLOAD EGYPT RADAR DATABASE
+      - name: Download Egypt speed-camera database
         shell: bash
         run: |
           set -euo pipefail
 
+          mkdir -p forthing-app/src/main/assets
+
           RADAR_FILE="forthing-app/src/main/assets/egypt_speed_cameras.csv"
 
+          echo "Downloading Egypt radar database..."
+
+          curl \
+            --fail \
+            --location \
+            --retry 4 \
+            --retry-delay 10 \
+            --connect-timeout 20 \
+            --max-time 180 \
+            "https://speedcams.world/downloads/eg/eg-all.csv" \
+            -o "$RADAR_FILE"
+
           if [[ ! -s "$RADAR_FILE" ]]; then
-            echo "::error::Egypt radar database is missing or empty."
+            echo "::error::Radar database download failed."
             exit 1
           fi
 
-          echo "Radar database verified."
+          echo "Egypt radar database downloaded successfully."
+          wc -l "$RADAR_FILE"
 
       # 12. BUILD APK
       - name: Build Android APK
