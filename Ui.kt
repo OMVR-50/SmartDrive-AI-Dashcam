@@ -1,100 +1,155 @@
-package com.smartdrive.dashcam
+package com.forthing.dashcam
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import java.util.Locale
 
 object Palette {
-    val BG = Color.parseColor("#070D18")
-    val SURFACE = Color.parseColor("#111B2B")
-    val SURFACE2 = Color.parseColor("#1A2840")
-    val STROKE = Color.parseColor("#24385A")
-    val ACCENT = Color.parseColor("#2FD3F0")
-    val RED = Color.parseColor("#FF4D5E")
-    val GREEN = Color.parseColor("#35E08A")
-    val AMBER = Color.parseColor("#FFB547")
-    val TEXT = Color.parseColor("#EAF2FF")
-    val MUTED = Color.parseColor("#8DA2BF")
-    val DARK_TEXT = Color.parseColor("#041019")
+    var BG = Color.parseColor("#07070A")
+    var SURFACE = Color.parseColor("#141418")
+    var SURFACE2 = Color.parseColor("#1E1E24")
+    var STROKE = Color.parseColor("#3A1418")
+    var RED = Color.parseColor("#E10600")
+    var RED_LIGHT = Color.parseColor("#FF3B30")
+    var TEXT = Color.parseColor("#F5F2F2")
+    var MUTED = Color.parseColor("#9C969A")
+    var isLight = false
+        private set
+
+    /** Dark or Light appearance. Call applyAccent() afterwards. */
+    fun applyTheme(light: Boolean) {
+        isLight = light
+        if (light) {
+            BG = Color.parseColor("#F2F2F5")
+            SURFACE = Color.parseColor("#FFFFFF")
+            SURFACE2 = Color.parseColor("#E8E8EE")
+            TEXT = Color.parseColor("#141418")
+            MUTED = Color.parseColor("#5C575B")
+        } else {
+            BG = Color.parseColor("#07070A")
+            SURFACE = Color.parseColor("#141418")
+            SURFACE2 = Color.parseColor("#1E1E24")
+            TEXT = Color.parseColor("#F5F2F2")
+            MUTED = Color.parseColor("#9C969A")
+        }
+    }
+    val GREEN = Color.parseColor("#2ECC71")
+    val AMBER = Color.parseColor("#FFB020")
+
+    val ACCENTS = listOf("red", "orange", "blue", "gold", "green")
+
+    /** Changes the accent colour used by buttons, gauges and highlights. */
+    fun applyAccent(name: String) {
+        when (name) {
+            "orange" -> set("#FF6A00", "#FF8C3A", "#3A2414")
+            "blue" -> set("#1E6BFF", "#4C8DFF", "#14213A")
+            "gold" -> set("#C9A227", "#E3C14B", "#3A3114")
+            "green" -> set("#00B85C", "#2EE07F", "#143A24")
+            else -> set("#E10600", "#FF3B30", "#3A1418")
+        }
+    }
+
+    private fun set(main: String, light: String, stroke: String) {
+        RED = Color.parseColor(main)
+        RED_LIGHT = Color.parseColor(light)
+        STROKE = if (isLight) Color.parseColor("#D8D2D5") else Color.parseColor(stroke)
+    }
 }
 
-const val MATCH = -1
-const val WRAP = -2
+const val MATCH = LinearLayout.LayoutParams.MATCH_PARENT
+const val WRAP = LinearLayout.LayoutParams.WRAP_CONTENT
 
-class Ui(private val c: Context) {
-    fun dp(v: Int): Int = (v * c.resources.displayMetrics.density + 0.5f).toInt()
+fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+fun Context.dpf(v: Float): Float = v * resources.displayMetrics.density
 
-    fun bg(color: Int, radius: Int = 18, stroke: Int? = Palette.STROKE): GradientDrawable =
-        GradientDrawable().apply {
-            setColor(color)
-            cornerRadius = dp(radius).toFloat()
-            if (stroke != null) setStroke(dp(1), stroke)
-        }
+fun fmtSize(b: Long): String = when {
+    b >= 1073741824L -> String.format(Locale.US, "%.2f GB", b / 1073741824.0)
+    b >= 1048576L -> String.format(Locale.US, "%.1f MB", b / 1048576.0)
+    else -> "${b / 1024} KB"
+}
 
-    fun pressable(color: Int, radius: Int = 14): Drawable =
-        RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)), bg(color, radius, null), null)
-
-    fun text(s: String, size: Float = 14f, color: Int = Palette.TEXT, bold: Boolean = false): TextView =
-        TextView(c).apply {
-            text = s
-            textSize = size
-            setTextColor(color)
-            if (bold) typeface = Typeface.DEFAULT_BOLD
-        }
-
-    fun label(s: String): TextView = text(s, 11f, Palette.MUTED, true).apply { letterSpacing = 0.12f }
-
-    fun column(): LinearLayout = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
-
-    fun row(): LinearLayout = LinearLayout(c).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
+object Ui {
+    fun text(c: Context, s: String, size: Float, color: Int, bold: Boolean = false): TextView {
+        val t = TextView(c)
+        t.text = s
+        t.textSize = size
+        t.setTextColor(color)
+        if (bold) t.typeface = Typeface.DEFAULT_BOLD
+        return t
     }
 
-    fun card(padding: Int = 14): LinearLayout = column().apply {
-        background = bg(Palette.SURFACE)
-        setPadding(dp(padding), dp(padding), dp(padding), dp(padding))
+    fun bg(c: Context, fill: Int, radius: Int = 16, stroke: Int = 0): GradientDrawable {
+        val d = GradientDrawable()
+        d.setColor(fill)
+        d.cornerRadius = c.dpf(radius.toFloat())
+        if (stroke != 0) d.setStroke(c.dp(1), stroke)
+        return d
     }
 
-    fun button(label: String, color: Int = Palette.SURFACE2, textColor: Int = Palette.TEXT, onClick: () -> Unit): TextView =
-        TextView(c).apply {
-            text = label
-            gravity = Gravity.CENTER
-            setTextColor(textColor)
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            background = pressable(color, 14)
-            setPadding(dp(12), dp(13), dp(12), dp(13))
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { onClick() }
-        }
-
-    fun smallButton(label: String, textColor: Int, onClick: () -> Unit): TextView =
-        button(label, Palette.SURFACE2, textColor, onClick).apply {
-            textSize = 12f
-            setPadding(dp(4), dp(9), dp(4), dp(9))
-            maxLines = 1
-        }
-
-    fun chip(s: String, bgColor: Int, textColor: Int): TextView = text(s, 11f, textColor, true).apply {
-        background = bg(bgColor, 12, null)
-        setPadding(dp(9), dp(5), dp(9), dp(5))
+    fun card(c: Context, pad: Int = 14): LinearLayout {
+        val l = LinearLayout(c)
+        l.orientation = LinearLayout.VERTICAL
+        l.background = bg(c, Palette.SURFACE, 18, Palette.STROKE)
+        l.setPadding(c.dp(pad), c.dp(pad), c.dp(pad), c.dp(pad))
+        return l
     }
 
-    fun lpMW(bottom: Int = 10): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(bottom) }
-
-    fun lpWeight(start: Int = 0, end: Int = 0): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(0, WRAP, 1f).apply {
-            marginStart = dp(start)
-            marginEnd = dp(end)
+    fun button(c: Context, label: String, fill: Int = Palette.RED, fg: Int = Color.WHITE, onClick: () -> Unit): TextView {
+        val b = TextView(c)
+        b.text = label
+        b.textSize = 14f
+        b.setTextColor(fg)
+        b.typeface = Typeface.DEFAULT_BOLD
+        b.gravity = Gravity.CENTER
+        b.background = bg(c, fill, 14, if (fill == Palette.RED) 0 else Palette.STROKE)
+        b.setPadding(c.dp(12), c.dp(12), c.dp(12), c.dp(12))
+        b.isClickable = true
+        b.isFocusable = true
+        b.setOnClickListener { v ->
+            Anim.press(v)
+            onClick()
         }
+        return b
+    }
+
+    fun column(c: Context): LinearLayout {
+        val l = LinearLayout(c)
+        l.orientation = LinearLayout.VERTICAL
+        return l
+    }
+
+    fun row(c: Context): LinearLayout {
+        val l = LinearLayout(c)
+        l.orientation = LinearLayout.HORIZONTAL
+        l.gravity = Gravity.CENTER_VERTICAL
+        return l
+    }
+
+    fun lp(c: Context, top: Int = 0, bottom: Int = 10): LinearLayout.LayoutParams {
+        val p = LinearLayout.LayoutParams(MATCH, WRAP)
+        p.topMargin = c.dp(top)
+        p.bottomMargin = c.dp(bottom)
+        return p
+    }
+
+    fun weight(c: Context, margin: Int = 4): LinearLayout.LayoutParams {
+        val p = LinearLayout.LayoutParams(0, WRAP, 1f)
+        p.marginStart = c.dp(margin)
+        p.marginEnd = c.dp(margin)
+        return p
+    }
+
+    fun scroll(c: Context, child: LinearLayout): ScrollView {
+        val s = ScrollView(c)
+        s.isFillViewport = true
+        s.isVerticalScrollBarEnabled = false
+        s.addView(child)
+        return s
+    }
 }

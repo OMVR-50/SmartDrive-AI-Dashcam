@@ -140,7 +140,7 @@ class DevCenter(
         if (!Remote.configured) {
             val c = Ui.card(act)
             c.addView(Ui.text(act, "Cloud not connected", 15f, Palette.AMBER, true))
-            c.addView(Ui.text(act, "This build has no Forthing cloud keys. Add the GitHub secrets FORTHING_SUPABASE_URL and FORTHING_SUPABASE_ANON_KEY, then rebuild (see V8-SETUP.md).", 12f, Palette.TEXT))
+            c.addView(Ui.text(act, "This build has no Forthing cloud keys. Add the GitHub secrets FORTHING_SUPABASE_URL and FORTHING_SUPABASE_ANON_KEY, then rebuild (see V9-SETUP.md).", 12f, Palette.TEXT))
             col.addView(c, Ui.lp(act, 0, 12))
             col.addView(Ui.button(act, "Back", Palette.SURFACE2, Palette.TEXT) { onExit() }, Ui.lp(act, 0, 0))
             rootView.addView(Ui.scroll(act, col), FrameLayout.LayoutParams(MATCH, MATCH))

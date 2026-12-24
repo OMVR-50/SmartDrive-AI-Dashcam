@@ -1,4 +1,4 @@
-name: Forthing Dash-Cam V8 Developer Edition
+name: Forthing Dash-Cam V9
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    name: Build Forthing V8.0.0 APK
+    name: Build Forthing V9.0.0 APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -16,240 +16,113 @@ jobs:
       FORTHING_SUPABASE_ANON_KEY: ${{ secrets.FORTHING_SUPABASE_ANON_KEY }}
 
     steps:
-      # 1. CHECKOUT
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. REMOVE OBSOLETE V7 FILES
-      - name: Remove obsolete V7 add-on
-        shell: bash
-        run: |
-          rm -f forthing-app/src/main/java/com/forthing/dashcam/RadarActivity.kt
-          rm -f tools/apply_v7.py
-
-      # 3. VERIFY REQUIRED FILES
-      - name: Check required V8 source
+      - name: Check V9 source
         shell: bash
         run: |
           set -euo pipefail
-
-          echo "Checking Forthing V8 source files..."
-
-          required_files=(
-            "settings.gradle.kts"
-            "forthing-app/build.gradle.kts"
-            "forthing-app/src/main/AndroidManifest.xml"
-            "forthing-app/src/main/java/com/forthing/dashcam/MainActivity.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/Radar.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/Remote.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/DevCenter.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/PhoneCam.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/Dvr.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/Ui.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/Prefs.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/Widgets.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/Icons.kt"
-            "tools/make_forthing_icons.py"
-            "tools/apply_v8.py"
-            "tools/fix_v8_gradle.py"
-            "tools/apply_shield_icon.py"
-            "tools/forthing_shield_transparent.png"
-          )
-
-          missing=0
-
-          for file in "${required_files[@]}"; do
-            if [[ -f "$file" ]]; then
-              echo "OK: $file"
-            else
-              echo "::error::Missing $file"
-              missing=1
-            fi
+          D=forthing-app/src/main/java/com/forthing/dashcam
+          rm -f "$D/RadarActivity.kt"
+          for f in settings.gradle.kts build.gradle.kts forthing-app/build.gradle.kts \
+                   forthing-app/src/main/AndroidManifest.xml \
+                   $D/MainActivity.kt $D/Radar.kt $D/Remote.kt $D/DevCenter.kt $D/PhoneCam.kt \
+                   $D/Dvr.kt $D/Ui.kt $D/Prefs.kt $D/Widgets.kt $D/Icons.kt $D/Maps.kt \
+                   forthing-app/src/main/res/drawable-nodpi/forthing_logo.png \
+                   forthing-app/src/main/res/drawable-nodpi/forthing_shield_foreground.png \
+                   forthing-app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml; do
+            if [[ -f "$f" ]]; then echo "OK  $f"; else echo "::error::Missing $f"; exit 1; fi
           done
-
-          if [[ "$missing" -ne 0 ]]; then
-            echo "::error::Upload missing files before building."
+          grep -q 'versionName = "9.0.0"' forthing-app/build.gradle.kts || { echo "::error::forthing-app/build.gradle.kts is not the V9 file"; exit 1; }
+          grep -q 'fun flushPending' $D/Radar.kt || { echo "::error::Radar.kt is not the V9 file"; exit 1; }
+          grep -q 'fun searchPlaces' $D/MainActivity.kt || { echo "::error::MainActivity.kt is not the V9 file"; exit 1; }
+          if [[ -z "${FORTHING_SUPABASE_URL}" || -z "${FORTHING_SUPABASE_ANON_KEY}" ]]; then
+            echo "::error::GitHub secrets FORTHING_SUPABASE_URL / FORTHING_SUPABASE_ANON_KEY are empty"
             exit 1
           fi
+          echo "V9 source and secrets present."
 
-          echo "All required V8 files are present."
-
-      # 4. JAVA
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 5. ANDROID SDK
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
-
-      # 6. PYTHON
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      # 7. ICON DEPENDENCIES
-      - name: Install image dependencies
-        run: |
-          python -m pip install --quiet pillow
-
-      # 8. RESTORE ORIGINAL FORTHING LOGO
-      - name: Restore original Forthing logo
-        run: |
-          python tools/make_forthing_icons.py
-
-      # 9. DOWNLOAD EGYPT RADAR DATABASE
-      - name: Download Egypt speed-camera database
+      - name: Install Android SDK packages
         shell: bash
         run: |
           set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          [[ -x "$SM" ]] || SM="$(command -v sdkmanager)"
+          yes | "$SM" --licenses > /dev/null || true
+          "$SM" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          ls "$SDK/build-tools"
 
-          mkdir -p forthing-app/src/main/assets
-
-          OUT="forthing-app/src/main/assets/egypt_speed_cameras.csv"
-
-          if ! curl \
-            --fail \
-            --location \
-            --retry 4 \
-            --retry-delay 10 \
-            --connect-timeout 20 \
-            --max-time 180 \
-            "https://speedcams.world/downloads/eg/eg-all.csv" \
-            -o "$OUT"; then
-
-            if [[ ! -s "$OUT" ]]; then
-              echo "id,latitude,longitude,maxspeed" > "$OUT"
-              echo "::warning::Offline camera data unavailable"
-            fi
+      - name: Download Egypt speed-camera database
+        shell: bash
+        run: |
+          set -uo pipefail
+          OUT=forthing-app/src/main/assets/egypt_speed_cameras.csv
+          mkdir -p "$(dirname "$OUT")"
+          curl --fail --location --retry 4 --retry-delay 10 --connect-timeout 20 --max-time 180 \
+            "https://speedcams.world/downloads/eg/eg-all.csv" -o "$OUT.new" || true
+          if [[ -s "$OUT.new" ]] && head -1 "$OUT.new" | grep -qiE 'lat' && [[ $(wc -l < "$OUT.new") -gt 10 ]]; then
+            mv "$OUT.new" "$OUT"
+          elif [[ -s "$OUT" ]]; then
+            echo "::warning::Download failed – using the CSV already in the repository"
+          else
+            echo "id,latitude,longitude,maxspeed" > "$OUT"
+            echo "::warning::Offline camera database unavailable – live OSM data only"
           fi
+          rm -f "$OUT.new"
+          echo "Radar rows: $(( $(wc -l < "$OUT") - 1 ))"
+          head -2 "$OUT"
 
-      # 10. APPLY V8 SOURCE
-      - name: Apply V8 source integration
-        run: |
-          python tools/apply_v8.py
-
-      # 11. FIX GRADLE
-      - name: Fix V8 biometric and Supabase configuration
-        run: |
-          python tools/fix_v8_gradle.py
-
-          echo "Checking Gradle configuration..."
-
-          grep -nE \
-            'biometric|SUPABASE_|versionName|versionCode|buildConfig' \
-            forthing-app/build.gradle.kts
-
-      # 12. APPLY TRANSPARENT SHIELD ICON
-      - name: Apply transparent shield launcher icon
-        run: |
-          python tools/apply_shield_icon.py
-
-      # 13. SET UP GRADLE
-      - name: Set up Gradle
+      - name: Set up Gradle 8.10.2
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
 
-      # 14. BUILD APK
-      - name: Build V8 APK
+      - name: Build V9 APK
         shell: bash
         run: |
           set -uo pipefail
-
           for attempt in 1 2 3; do
-
-            echo "Build attempt $attempt of 3"
-
-            gradle :forthing-app:assembleDebug \
-              --no-daemon \
-              --stacktrace 2>&1 | tee build.log
-
+            echo "Build attempt $attempt"
+            gradle :forthing-app:assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
             result=${PIPESTATUS[0]}
-
-            if [[ "$result" -eq 0 ]]; then
-              echo "APK build successful."
-              exit 0
-            fi
-
-            if grep -qE \
-              '(^e: |Compilation error|^error: )' \
-              build.log; then
-
-              echo "::error::Source compilation failed"
+            [[ "$result" -eq 0 ]] && exit 0
+            if grep -qE '^e: |Compilation error|AAPT: error|Android resource linking failed' build.log; then
+              echo "================ COMPILER ERRORS ================"
+              grep -E '^e: |AAPT: error|error:' build.log | head -40
+              echo "::error::Source compilation failed – copy the COMPILER ERRORS block above"
               exit 1
             fi
-
-            if [[ "$attempt" -eq 3 ]]; then
-              exit "$result"
-            fi
-
+            [[ "$attempt" -eq 3 ]] && exit "$result"
             sleep $((attempt * 30))
           done
 
-      # 15. VERIFY APK
-      - name: Verify V8 APK
+      - name: Verify V9 APK
         shell: bash
         run: |
           set -euo pipefail
+          APK=$(find forthing-app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+          [[ -n "$APK" ]] || { echo "::error::APK missing"; exit 1; }
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > badging.txt
+          grep -E "package:|application-label:" badging.txt
+          grep -q "versionName='9.0.0'" badging.txt || { echo "::error::Wrong version"; exit 1; }
+          unzip -Z1 "$APK" | grep -q 'assets/egypt_speed_cameras.csv' || { echo "::error::Radar database missing"; exit 1; }
+          unzip -Z1 "$APK" | grep -qE 'lib/.*/libvlc' || { echo "::error::VLC library missing"; exit 1; }
+          cp "$APK" Forthing-Dash-Cam-V9.0.0.apk
+          echo "APK verified."
 
-          APK=$(find forthing-app/build/outputs/apk/debug \
-            -maxdepth 1 \
-            -type f \
-            -name '*.apk' \
-            -print -quit)
-
-          if [[ -z "$APK" ]]; then
-            echo "::error::APK missing"
-            exit 1
-          fi
-
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" \
-            dump badging "$APK" > badging.txt
-
-          grep -E \
-            'package:|application-label:' \
-            badging.txt
-
-          grep -q "versionName='8.0.0'" badging.txt || {
-            echo "::error::Wrong version"
-            exit 1
-          }
-
-          grep -q "application-label:'Forthing Dash-Cam'" \
-            badging.txt || {
-              echo "::error::Wrong app name"
-              exit 1
-            }
-
-          unzip -Z1 "$APK" | \
-            grep -F 'assets/egypt_speed_cameras.csv' \
-            > /dev/null || {
-              echo "::error::Radar database missing"
-              exit 1
-            }
-
-          unzip -Z1 "$APK" | \
-            grep -E 'lib/.*/libvlc' \
-            > /dev/null || {
-              echo "::error::VLC library missing"
-              exit 1
-            }
-
-          cp "$APK" Forthing-Dash-Cam-V8.0.0.apk
-
-          echo "APK verified successfully."
-
-      # 16. UPLOAD APK
-      - name: Upload V8 APK
+      - name: Upload V9 APK
         uses: actions/upload-artifact@v4
         with:
-          name: Forthing-Dash-Cam-V8.0.0-apk
-          path: Forthing-Dash-Cam-V8.0.0.apk
+          name: Forthing-Dash-Cam-V9.0.0-apk
+          path: Forthing-Dash-Cam-V9.0.0.apk
           if-no-files-found: error
           retention-days: 30

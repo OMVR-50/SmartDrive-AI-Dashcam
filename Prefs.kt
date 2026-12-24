@@ -25,6 +25,10 @@ object Prefs {
         else -> 2.6f
     }
 
+    /** 0 = Dark, 1 = Light, 2 = Follow system */
+    fun theme(c: Context): Int = sp(c).getInt("theme", 0)
+    fun setTheme(c: Context, v: Int) { sp(c).edit().putInt("theme", v).apply() }
+
     fun audio(c: Context): Boolean = sp(c).getBoolean("audio", true)
     fun setAudio(c: Context, v: Boolean) { sp(c).edit().putBoolean("audio", v).apply() }
 

@@ -35,7 +35,9 @@ object Net {
                 } catch (e: Exception) {
                     text
                 }
-                throw RuntimeException("HTTP $code ${msg.take(160)}")
+                val hint = if (code == 404 && (msg.contains("schema cache") || msg.contains("Could not find")))
+                    " – Forthing cloud tables are missing: run backend/forthing_cloud_v9.sql in Supabase → SQL Editor" else ""
+                throw RuntimeException("HTTP $code ${msg.take(160)}$hint")
             }
             return text
         } finally {
@@ -246,6 +248,38 @@ object Remote {
                 done(result)
             }
         }
+    }
+
+    /** Checks every cloud endpoint this version needs. Network – call from a background thread. */
+    fun selfTest(): String {
+        if (!configured) return "✗ This APK has no cloud keys.\nAdd GitHub secrets FORTHING_SUPABASE_URL and FORTHING_SUPABASE_ANON_KEY, then rebuild."
+        val base = BuildConfig.SUPABASE_URL
+        val sb = StringBuilder()
+        fun step(name: String, block: () -> Unit) {
+            try {
+                block()
+                sb.append("✓ ").append(name).append('\n')
+            } catch (e: Exception) {
+                sb.append("✗ ").append(name).append(": ").append((e.message ?: "error").take(200)).append('\n')
+            }
+        }
+        step("Cloud schema version 9") {
+            val v = Net.call("POST", "$base/rest/v1/rpc/forthing_cloud_version", "{}", anonHeaders()).trim()
+            if (v != "9") throw RuntimeException("found $v – run backend/forthing_cloud_v9.sql")
+        }
+        step("Device check-in & licence (ping_device)") {
+            val body = JSONObject().put("p_device", deviceId()).put("p_version", BuildConfig.VERSION_NAME)
+                .put("p_model", Build.MANUFACTURER + " " + Build.MODEL).toString()
+            Net.call("POST", "$base/rest/v1/rpc/ping_device", body, anonHeaders())
+        }
+        step("Live configuration (config_versions)") {
+            Net.call("GET", "$base/rest/v1/config_versions?select=id&order=id.desc&limit=1", null, anonHeaders())
+        }
+        step("Live radar reports (road_reports)") {
+            Net.call("GET", "$base/rest/v1/road_reports?select=id&limit=1", null, anonHeaders())
+        }
+        sb.append("\nDevice ID: ").append(deviceId()).append("\nPlan: ").append(tierLabel())
+        return sb.toString()
     }
 
     fun parseIso(s: String): Long {
