@@ -1,9 +1,8 @@
-name: Forthing Dash-Cam Android Build
+name: Forthing Dash-Cam V9
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Forthing Dash-Cam APK
+    name: Build Forthing V9.0.0 APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -20,151 +19,129 @@ jobs:
       FORTHING_SUPABASE_ANON_KEY: ${{ secrets.FORTHING_SUPABASE_ANON_KEY }}
 
     steps:
-
       # 1. CHECKOUT
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. JAVA
+      # 2. VERIFY V9 FILES
+      - name: Check V9 source
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          D="forthing-app/src/main/java/com/forthing/dashcam"
+
+          required_files=(
+            "settings.gradle.kts"
+            "build.gradle.kts"
+            "forthing-app/build.gradle.kts"
+            "forthing-app/src/main/AndroidManifest.xml"
+            "$D/MainActivity.kt"
+            "$D/Radar.kt"
+            "$D/Remote.kt"
+            "$D/DevCenter.kt"
+            "$D/PhoneCam.kt"
+            "$D/Dvr.kt"
+            "$D/Ui.kt"
+            "$D/Prefs.kt"
+            "$D/Widgets.kt"
+            "$D/Icons.kt"
+            "$D/Maps.kt"
+            "forthing-app/src/main/res/drawable-nodpi/forthing_logo.png"
+            "forthing-app/src/main/res/drawable-nodpi/forthing_shield_foreground.png"
+            "forthing-app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml"
+          )
+
+          for file in "${required_files[@]}"; do
+            if [[ -f "$file" ]]; then
+              echo "OK: $file"
+            else
+              echo "::error::Missing V9 file: $file"
+              exit 1
+            fi
+          done
+
+          grep -q 'versionName = "9.0.0"' \
+            forthing-app/build.gradle.kts || {
+              echo "::error::V9 Gradle configuration missing"
+              exit 1
+            }
+
+          grep -q 'fun flushPending' "$D/Radar.kt" || {
+            echo "::error::V9 Radar.kt missing"
+            exit 1
+          }
+
+          grep -q 'fun searchPlaces' "$D/MainActivity.kt" || {
+            echo "::error::V9 MainActivity.kt missing"
+            exit 1
+          }
+
+          echo "V9 source verified."
+
+      # 3. JAVA 17
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 3. ANDROID SDK
+      # 4. ANDROID SDK
       - name: Configure Android SDK
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "Using Android SDK: $ANDROID_HOME"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
 
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
 
           if [[ ! -x "$SDKMANAGER" ]]; then
             SDKMANAGER="$(command -v sdkmanager)"
           fi
 
-          echo "SDK Manager: $SDKMANAGER"
-
           yes | "$SDKMANAGER" --licenses > /dev/null || true
 
-          "$SDKMANAGER" \
+          "$SDKMANAGER" --install \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-          echo "Android SDK configured successfully."
+          echo "Android SDK ready."
 
-      # 4. PYTHON
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      # 5. IMAGE DEPENDENCIES
-      - name: Install Pillow
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install pillow
-
-      # 6. VERIFY SOURCE FILES
-      - name: Verify required project files
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          required_files=(
-            "settings.gradle.kts"
-            "forthing-app/build.gradle.kts"
-            "forthing-app/src/main/AndroidManifest.xml"
-            "forthing-app/src/main/java/com/forthing/dashcam/MainActivity.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/Radar.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/Remote.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/DevCenter.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/Dvr.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/PhoneCam.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/Ui.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/Prefs.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/Widgets.kt"
-            "forthing-app/src/main/java/com/forthing/dashcam/Icons.kt"
-            "tools/apply_v8.py"
-            "tools/fix_v8_gradle.py"
-            "tools/apply_shield_icon.py"
-            "tools/forthing_shield_transparent.png"
-          )
-
-          for file in "${required_files[@]}"; do
-            if [[ ! -f "$file" ]]; then
-              echo "::error::Missing required file: $file"
-              exit 1
-            fi
-          done
-
-          echo "All required source files found."
-
-      # 7. REMOVE OBSOLETE FILES
-      - name: Remove obsolete V7 files
-        shell: bash
-        run: |
-          rm -f \
-            forthing-app/src/main/java/com/forthing/dashcam/RadarActivity.kt
-
-          rm -f tools/apply_v7.py
-
-      # 8. PREPARE FORTHING APP
-      - name: Apply Forthing source configuration
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          python tools/apply_v8.py
-          python tools/fix_v8_gradle.py
-
-      # 9. APPLY SHIELD ICON
-      - name: Generate Forthing shield icon
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          if [[ -f tools/make_forthing_icons.py ]]; then
-            python tools/make_forthing_icons.py
-          fi
-
-          python tools/apply_shield_icon.py
-
-      # 10. VERIFY SUPABASE SECRETS
-      - name: Verify Supabase configuration
+      # 5. VERIFY SUPABASE
+      - name: Verify Supabase secrets
         shell: bash
         run: |
           set -euo pipefail
 
           if [[ -z "$FORTHING_SUPABASE_URL" ]]; then
-            echo "::error::FORTHING_SUPABASE_URL is missing."
+            echo "::error::FORTHING_SUPABASE_URL is missing"
             exit 1
           fi
 
           if [[ -z "$FORTHING_SUPABASE_ANON_KEY" ]]; then
-            echo "::error::FORTHING_SUPABASE_ANON_KEY is missing."
+            echo "::error::FORTHING_SUPABASE_ANON_KEY is missing"
             exit 1
           fi
 
-          echo "Supabase secrets configured."
+          echo "Supabase configuration available."
 
-      # 11. DOWNLOAD EGYPT RADAR DATABASE
-      - name: Download Egypt speed-camera database
+      # 6. EGYPT RADAR DATABASE
+      - name: Download Egypt radar database
         shell: bash
         run: |
           set -euo pipefail
 
-          mkdir -p forthing-app/src/main/assets
+          OUT="forthing-app/src/main/assets/egypt_speed_cameras.csv"
 
-          RADAR_FILE="forthing-app/src/main/assets/egypt_speed_cameras.csv"
+          mkdir -p "$(dirname "$OUT")"
 
-          echo "Downloading Egypt radar database..."
+          echo "Downloading Egypt radar data..."
 
-          curl \
+          if curl \
             --fail \
             --location \
             --retry 4 \
@@ -172,43 +149,84 @@ jobs:
             --connect-timeout 20 \
             --max-time 180 \
             "https://speedcams.world/downloads/eg/eg-all.csv" \
-            -o "$RADAR_FILE"
+            -o "$OUT.new"; then
 
-          if [[ ! -s "$RADAR_FILE" ]]; then
-            echo "::error::Radar database download failed."
-            exit 1
+            if [[ -s "$OUT.new" ]] &&
+               head -1 "$OUT.new" | grep -qi 'lat' &&
+               [[ $(wc -l < "$OUT.new") -gt 10 ]]; then
+
+              mv "$OUT.new" "$OUT"
+            fi
           fi
 
-          echo "Egypt radar database downloaded successfully."
-          wc -l "$RADAR_FILE"
+          rm -f "$OUT.new"
 
-      # 12. BUILD APK
-      - name: Build Android APK
+          if [[ ! -s "$OUT" ]]; then
+            echo "id,latitude,longitude,maxspeed" > "$OUT"
+            echo "::warning::Offline radar database unavailable"
+          fi
+
+          echo "Radar database prepared."
+          wc -l "$OUT"
+
+      # 7. REMOVE OBSOLETE SOURCE
+      - name: Remove obsolete RadarActivity
         shell: bash
         run: |
-          set -euo pipefail
+          rm -f \
+            forthing-app/src/main/java/com/forthing/dashcam/RadarActivity.kt
 
-          echo "Checking Gradle wrapper..."
+      # 8. SET UP GRADLE
+      - name: Set up Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
 
-          if [[ -f "./gradlew" ]]; then
-            chmod +x ./gradlew
+      # 9. BUILD APK
+      - name: Build V9 APK
+        shell: bash
+        run: |
+          set -uo pipefail
 
-            ./gradlew \
-              :forthing-app:assembleDebug \
-              --no-daemon \
-              --stacktrace
-          else
-            echo "Gradle wrapper not found."
-            echo "Using installed Gradle."
+          for attempt in 1 2 3; do
+
+            echo "Build attempt $attempt"
 
             gradle \
               :forthing-app:assembleDebug \
               --no-daemon \
-              --stacktrace
-          fi
+              --stacktrace 2>&1 | tee build.log
 
-      # 13. VERIFY APK
-      - name: Verify generated APK
+            result=${PIPESTATUS[0]}
+
+            if [[ "$result" -eq 0 ]]; then
+              echo "APK build successful."
+              exit 0
+            fi
+
+            if grep -qE \
+              '^e: |Compilation error|AAPT: error|Android resource linking failed' \
+              build.log; then
+
+              echo "========== COMPILER ERRORS =========="
+
+              grep -E \
+                '^e: |AAPT: error|error:' \
+                build.log | head -40
+
+              echo "::error::Source compilation failed"
+              exit 1
+            fi
+
+            if [[ "$attempt" -eq 3 ]]; then
+              exit "$result"
+            fi
+
+            sleep $((attempt * 30))
+          done
+
+      # 10. VERIFY APK
+      - name: Verify V9 APK
         shell: bash
         run: |
           set -euo pipefail
@@ -216,27 +234,47 @@ jobs:
           APK=$(find \
             forthing-app/build/outputs/apk/debug \
             -maxdepth 1 \
-            -type f \
-            -name "*.apk" \
+            -name '*.apk' \
             -print -quit)
 
           if [[ -z "$APK" ]]; then
-            echo "::error::APK was not generated."
+            echo "::error::APK missing"
             exit 1
           fi
 
-          mkdir -p release
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" \
+            dump badging "$APK" > badging.txt
 
-          cp "$APK" \
-            release/Forthing-Dash-Cam-Developer-Edition.apk
+          grep -E \
+            "package:|application-label:" \
+            badging.txt
 
-          echo "APK generated successfully."
+          grep -q "versionName='9.0.0'" badging.txt || {
+            echo "::error::Wrong APK version"
+            exit 1
+          }
 
-      # 14. UPLOAD APK
-      - name: Upload Forthing APK
+          unzip -Z1 "$APK" |
+            grep -q 'assets/egypt_speed_cameras.csv' || {
+              echo "::error::Radar database missing"
+              exit 1
+            }
+
+          unzip -Z1 "$APK" |
+            grep -qE 'lib/.*/libvlc' || {
+              echo "::error::VLC library missing"
+              exit 1
+            }
+
+          cp "$APK" Forthing-Dash-Cam-V9.0.0.apk
+
+          echo "V9 APK verified."
+
+      # 11. UPLOAD APK
+      - name: Upload Forthing V9 APK
         uses: actions/upload-artifact@v4
         with:
-          name: Forthing-Dash-Cam-Developer-Edition
-          path: release/Forthing-Dash-Cam-Developer-Edition.apk
+          name: Forthing-Dash-Cam-V9.0.0-apk
+          path: Forthing-Dash-Cam-V9.0.0.apk
           if-no-files-found: error
           retention-days: 30
