@@ -188,12 +188,24 @@ jobs:
         run: |
           set -euo pipefail
 
-          chmod +x gradlew
+          echo "Checking Gradle wrapper..."
 
-          ./gradlew \
-            :forthing-app:assembleDebug \
-            --no-daemon \
-            --stacktrace
+          if [[ -f "./gradlew" ]]; then
+            chmod +x ./gradlew
+
+            ./gradlew \
+              :forthing-app:assembleDebug \
+              --no-daemon \
+              --stacktrace
+          else
+            echo "Gradle wrapper not found."
+            echo "Using installed Gradle."
+
+            gradle \
+              :forthing-app:assembleDebug \
+              --no-daemon \
+              --stacktrace
+          fi
 
       # 13. VERIFY APK
       - name: Verify generated APK
