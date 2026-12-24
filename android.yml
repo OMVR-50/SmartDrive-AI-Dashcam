@@ -86,6 +86,9 @@ jobs:
           python tools/fix_v8_gradle.py
           grep -nE 'biometric|SUPABASE_|versionName|versionCode|buildConfig' forthing-app/build.gradle.kts
 
+      - name: Apply transparent shield launcher icon
+        run: python tools/apply_shield_icon.py
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
