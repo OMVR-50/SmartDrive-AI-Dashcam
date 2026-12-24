@@ -1,0 +1,134 @@
+name: Forthing Dash-Cam V8 Developer Edition
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build Forthing V8.0.0 APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      FORTHING_SUPABASE_URL: ${{ secrets.FORTHING_SUPABASE_URL }}
+      FORTHING_SUPABASE_ANON_KEY: ${{ secrets.FORTHING_SUPABASE_ANON_KEY }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Remove obsolete V7 add-on
+        run: |
+          rm -f forthing-app/src/main/java/com/forthing/dashcam/RadarActivity.kt
+          rm -f tools/apply_v7.py
+
+      - name: Check required V8 source
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in settings.gradle.kts forthing-app/build.gradle.kts \
+            forthing-app/src/main/AndroidManifest.xml \
+            forthing-app/src/main/java/com/forthing/dashcam/MainActivity.kt \
+            forthing-app/src/main/java/com/forthing/dashcam/Radar.kt \
+            forthing-app/src/main/java/com/forthing/dashcam/Remote.kt \
+            forthing-app/src/main/java/com/forthing/dashcam/DevCenter.kt \
+            forthing-app/src/main/java/com/forthing/dashcam/PhoneCam.kt \
+            forthing-app/src/main/java/com/forthing/dashcam/Dvr.kt \
+            forthing-app/src/main/java/com/forthing/dashcam/Ui.kt \
+            forthing-app/src/main/java/com/forthing/dashcam/Prefs.kt \
+            forthing-app/src/main/java/com/forthing/dashcam/Widgets.kt \
+            forthing-app/src/main/java/com/forthing/dashcam/Icons.kt \
+            tools/make_forthing_icons.py tools/apply_v8.py tools/fix_v8_gradle.py; do
+            test -f "$file" || { echo "::error::Missing $file"; exit 1; }
+          done
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Restore original Forthing logo
+        run: |
+          python -m pip install --quiet pillow
+          python tools/make_forthing_icons.py
+
+      - name: Download Egypt speed-camera database
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p forthing-app/src/main/assets
+          OUT=forthing-app/src/main/assets/egypt_speed_cameras.csv
+          if ! curl --fail --location --retry 4 --retry-delay 10 --connect-timeout 20 --max-time 180 \
+            'https://speedcams.world/downloads/eg/eg-all.csv' -o "$OUT"; then
+            if [ ! -s "$OUT" ]; then
+              echo 'id,latitude,longitude,maxspeed' > "$OUT"
+              echo '::warning::Offline camera data unavailable; live radar only'
+            fi
+          fi
+
+      - name: Apply V8 source integration
+        run: python tools/apply_v8.py
+
+      - name: Fix V8 biometric and Supabase Gradle configuration
+        run: |
+          python tools/fix_v8_gradle.py
+          grep -nE 'biometric|SUPABASE_|versionName|versionCode|buildConfig' forthing-app/build.gradle.kts
+
+      - name: Apply transparent shield launcher icon
+        run: python tools/apply_shield_icon.py
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build V8 APK
+        shell: bash
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            echo "Build attempt $attempt of 3"
+            gradle :forthing-app:assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+            result=${PIPESTATUS[0]}
+            if [ "$result" -eq 0 ]; then exit 0; fi
+            if grep -qE '(^e: |Compilation error|^error: )' build.log; then
+              echo '::error::Source compilation error; see the first e: lines above'
+              exit 1
+            fi
+            if [ "$attempt" -eq 3 ]; then exit "$result"; fi
+            sleep $((attempt * 30))
+          done
+
+      - name: Verify V8 APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=$(find forthing-app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit)
+          test -n "$APK" || { echo '::error::APK missing'; exit 1; }
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > badging.txt
+          grep -E 'package:|application-label:' badging.txt
+          grep -q "versionName='8.0.0'" badging.txt || { echo '::error::Wrong version'; exit 1; }
+          grep -q "application-label:'Forthing Dash-Cam'" badging.txt || { echo '::error::Wrong app name'; exit 1; }
+          unzip -Z1 "$APK" | grep -F 'assets/egypt_speed_cameras.csv' > /dev/null || { echo '::error::Radar data missing'; exit 1; }
+          unzip -Z1 "$APK" | grep -E 'lib/.*/libvlc' > /dev/null || { echo '::error::VLC missing'; exit 1; }
+          cp "$APK" Forthing-Dash-Cam-V8.0.0.apk
+
+      - name: Upload V8 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Forthing-Dash-Cam-V8.0.0-apk
+          path: Forthing-Dash-Cam-V8.0.0.apk
+          if-no-files-found: error
+          retention-days: 30
