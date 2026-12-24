@@ -14,13 +14,32 @@ object Palette {
     val BG = Color.parseColor("#07070A")
     val SURFACE = Color.parseColor("#141418")
     val SURFACE2 = Color.parseColor("#1E1E24")
-    val STROKE = Color.parseColor("#3A1418")
-    val RED = Color.parseColor("#E10600")
-    val RED_LIGHT = Color.parseColor("#FF3B30")
+    var STROKE = Color.parseColor("#3A1418")
+    var RED = Color.parseColor("#E10600")
+    var RED_LIGHT = Color.parseColor("#FF3B30")
     val TEXT = Color.parseColor("#F5F2F2")
     val MUTED = Color.parseColor("#9C969A")
     val GREEN = Color.parseColor("#2ECC71")
     val AMBER = Color.parseColor("#FFB020")
+
+    val ACCENTS = listOf("red", "orange", "blue", "gold", "green")
+
+    /** Changes the accent colour used by buttons, gauges and highlights. */
+    fun applyAccent(name: String) {
+        when (name) {
+            "orange" -> set("#FF6A00", "#FF8C3A", "#3A2414")
+            "blue" -> set("#1E6BFF", "#4C8DFF", "#14213A")
+            "gold" -> set("#C9A227", "#E3C14B", "#3A3114")
+            "green" -> set("#00B85C", "#2EE07F", "#143A24")
+            else -> set("#E10600", "#FF3B30", "#3A1418")
+        }
+    }
+
+    private fun set(main: String, light: String, stroke: String) {
+        RED = Color.parseColor(main)
+        RED_LIGHT = Color.parseColor(light)
+        STROKE = Color.parseColor(stroke)
+    }
 }
 
 const val MATCH = LinearLayout.LayoutParams.MATCH_PARENT
