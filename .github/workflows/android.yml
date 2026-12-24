@@ -1,4 +1,4 @@
-name: Forthing Dash-Cam V7.1
+name: Forthing Dash-Cam V8 Developer Edition
 
 on:
   push:
@@ -8,9 +8,13 @@ on:
 
 jobs:
   build:
-    name: Build Forthing V7.1 APK
+    name: Build Forthing V8.0.0 APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
+
+    env:
+      FORTHING_SUPABASE_URL: ${{ secrets.FORTHING_SUPABASE_URL }}
+      FORTHING_SUPABASE_ANON_KEY: ${{ secrets.FORTHING_SUPABASE_ANON_KEY }}
 
     steps:
 
@@ -20,19 +24,24 @@ jobs:
 
       # 2. Remove obsolete V7 integration
       - name: Remove old V7 files
-        run: |
-          rm -f forthing-app/src/main/java/com/forthing/dashcam/RadarActivity.kt
-          rm -f tools/apply_v7.py
-
-          echo "Old V7 integration removed"
-
-      # 3. Verify required project files
-      - name: Verify V7.1 project files
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "Checking Forthing V7.1 files..."
+          rm -f \
+            forthing-app/src/main/java/com/forthing/dashcam/RadarActivity.kt
+
+          rm -f tools/apply_v7.py
+
+          echo "Old V7 integration removed"
+
+      # 3. Verify V8 project files
+      - name: Verify V8 project files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Checking Forthing V8 files..."
 
           for file in \
             settings.gradle.kts \
@@ -46,53 +55,78 @@ jobs:
             forthing-app/src/main/java/com/forthing/dashcam/Dvr.kt \
             forthing-app/src/main/java/com/forthing/dashcam/Ui.kt \
             forthing-app/src/main/java/com/forthing/dashcam/Prefs.kt \
-            tools/make_forthing_icons.py
+            forthing-app/src/main/java/com/forthing/dashcam/Remote.kt \
+            forthing-app/src/main/java/com/forthing/dashcam/DevCenter.kt \
+            tools/make_forthing_icons.py \
+            tools/apply_v8.py
           do
+
             if [ ! -f "$file" ]; then
               echo "::error::Missing file: $file"
               exit 1
             fi
+
           done
 
-          echo "All required V7.1 files found"
+          echo "All required V8 files found"
 
-      # 4. Install Java
+      # 4. Verify cloud configuration
+      - name: Check Developer Cloud configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ -z "${FORTHING_SUPABASE_URL}" ]; then
+            echo "::warning::FORTHING_SUPABASE_URL is missing"
+          else
+            echo "Supabase URL configured"
+          fi
+
+          if [ -z "${FORTHING_SUPABASE_ANON_KEY}" ]; then
+            echo "::warning::FORTHING_SUPABASE_ANON_KEY is missing"
+          else
+            echo "Supabase public key configured"
+          fi
+
+          echo "Cloud configuration check completed"
+
+      # 5. Install Java
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 5. Install Android SDK
+      # 6. Install Android SDK
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: >-
-            platform-tools
-            platforms;android-35
-            build-tools;35.0.0
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
-      # 6. Install Python
+      # 7. Install Python
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      # 7. Install image processing dependency
+      # 8. Install image processing
       - name: Install Pillow
         run: |
           python -m pip install --quiet pillow
 
-      # 8. Restore Forthing logo
+      # 9. Restore Forthing logo
       - name: Restore original Forthing logo
+        shell: bash
         run: |
+          set -euo pipefail
+
           echo "Preparing original Forthing logo..."
 
           python tools/make_forthing_icons.py
 
-          echo "Logo preparation completed"
+          echo "Forthing logo preparation completed"
 
-      # 9. Download Egyptian speed-camera database
+      # 10. Download Egyptian radar database
       - name: Download Egypt radar database
         shell: bash
         run: |
@@ -114,19 +148,22 @@ jobs:
 
             echo "Egypt radar database downloaded"
 
-            head -n 2 "$OUT"
-
           else
 
             echo "::warning::Radar database download failed"
 
-            echo "id,latitude,longitude,maxspeed" > "$OUT"
+            if [ ! -s "$OUT" ]; then
+              echo "id,latitude,longitude,maxspeed" > "$OUT"
+            fi
 
           fi
 
-      # 10. Validate radar database
-      - name: Validate radar database
+      # 11. Validate radar database
+      - name: Validate Egypt radar database
+        shell: bash
         run: |
+          set -euo pipefail
+
           python - <<'PY'
           import csv
 
@@ -154,7 +191,7 @@ jobs:
 
               if not required.issubset(columns):
                   raise RuntimeError(
-                      f"Invalid database columns: {columns}"
+                      f"Invalid radar database columns: {columns}"
                   )
 
               count = sum(
@@ -172,23 +209,34 @@ jobs:
                   )
           PY
 
-      # 11. Set up Gradle
+      # 12. Apply V8 Developer Edition
+      - name: Apply Forthing V8 upgrades
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Applying V8 Developer Edition..."
+
+          python tools/apply_v8.py
+
+          echo "V8 integration completed"
+
+      # 13. Set up Gradle
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
           cache-read-only: false
 
-      # 12. Build APK with automatic retries
-      - name: Build Forthing V7.1 APK
+      # 14. Build APK with retries
+      - name: Build Forthing V8 APK
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
 
-          echo "Starting Forthing V7.1 build..."
+          echo "Starting Forthing V8 build..."
 
-          for attempt in 1 2 3 4
-          do
+          for attempt in 1 2 3 4; do
 
             echo "================================"
             echo "Build attempt $attempt of 4"
@@ -197,10 +245,25 @@ jobs:
             if gradle \
               :forthing-app:assembleDebug \
               --no-daemon \
-              --stacktrace; then
+              --stacktrace \
+              2>&1 | tee build.log; then
 
-              echo "Forthing V7.1 build successful"
+              echo "Forthing V8 build successful"
               exit 0
+
+            fi
+
+            if grep -qE \
+              '(^e: |Compilation error|^error: )' \
+              build.log; then
+
+              echo "::error::Compilation error detected"
+
+              grep -E \
+                '(^e: |Compilation error|^error: )' \
+                build.log | head -20 || true
+
+              exit 1
 
             fi
 
@@ -213,23 +276,19 @@ jobs:
 
             DELAY=$((attempt * 30))
 
-            echo "Build failed. Waiting $DELAY seconds..."
+            echo "Waiting $DELAY seconds before retry..."
+
             sleep "$DELAY"
 
           done
 
-      # 13. Locate generated APK
-      - name: Locate Forthing APK
+      # 15. Locate APK
+      - name: Locate Forthing V8 APK
         shell: bash
         run: |
           set -euo pipefail
 
           echo "Searching for generated APK..."
-
-          find forthing-app/build/outputs/apk \
-            -type f \
-            -name "*.apk" \
-            -print
 
           APK=$(find \
             forthing-app/build/outputs/apk/debug \
@@ -240,7 +299,7 @@ jobs:
 
           if [ -z "$APK" ]; then
 
-            echo "::error::APK not generated"
+            echo "::error::V8 APK not generated"
             exit 1
 
           fi
@@ -249,8 +308,8 @@ jobs:
 
           echo "APK_PATH=$APK" >> "$GITHUB_ENV"
 
-      # 14. Verify application version and name
-      - name: Verify Forthing V7.1 APK
+      # 16. Verify APK
+      - name: Verify Forthing V8 APK
         shell: bash
         run: |
           set -euo pipefail
@@ -259,14 +318,15 @@ jobs:
 
           "$AAPT" dump badging "$APK_PATH" > badging.txt
 
-          echo "Application details:"
+          echo "Application information:"
+
           grep -E \
             "package:|application-label:" \
             badging.txt
 
           echo "Checking version..."
 
-          grep -q "versionName='7.1.0'" badging.txt || {
+          grep -q "versionName='8.0.0'" badging.txt || {
             echo "::error::Incorrect application version"
             exit 1
           }
@@ -279,40 +339,44 @@ jobs:
             exit 1
           }
 
-          echo "Checking radar database..."
+          echo "Checking Egyptian radar database..."
 
-          unzip -Z1 "$APK_PATH" | grep \
-            "assets/egypt_speed_cameras.csv" || {
+          if ! unzip -Z1 "$APK_PATH" | \
+            grep -q "assets/egypt_speed_cameras.csv"; then
+
             echo "::error::Radar database missing"
             exit 1
-          }
 
-          echo "Checking VLC integration..."
+          fi
 
-          unzip -Z1 "$APK_PATH" | grep \
-            "lib/.*/libvlc" || {
+          echo "Checking VLC library..."
+
+          if ! unzip -Z1 "$APK_PATH" | \
+            grep -q "lib/.*/libvlc"; then
+
             echo "::error::VLC library missing"
             exit 1
-          }
 
-          echo "Forthing V7.1 verification passed"
+          fi
 
-      # 15. Prepare final APK
+          echo "Forthing V8 verification completed"
+
+      # 17. Prepare final APK
       - name: Prepare final APK
         shell: bash
         run: |
           set -euo pipefail
 
           cp "$APK_PATH" \
-            Forthing-Dash-Cam-V7.1.0.apk
+            Forthing-Dash-Cam-V8.0.0.apk
 
-          ls -lh Forthing-Dash-Cam-V7.1.0.apk
+          ls -lh Forthing-Dash-Cam-V8.0.0.apk
 
-      # 16. Upload APK
-      - name: Upload Forthing V7.1 APK
+      # 18. Upload APK
+      - name: Upload Forthing V8 APK
         uses: actions/upload-artifact@v4
         with:
-          name: Forthing-Dash-Cam-V7.1.0-apk
-          path: Forthing-Dash-Cam-V7.1.0.apk
+          name: Forthing-Dash-Cam-V8.0.0-apk
+          path: Forthing-Dash-Cam-V8.0.0.apk
           if-no-files-found: error
           retention-days: 30
